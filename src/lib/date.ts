@@ -1,7 +1,7 @@
 const pad = (n: number) => String(n).padStart(2, "0");
 
 export function toKey(d: Date) {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return `${String(d.getFullYear()).padStart(4, "0")}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 export function todayKey() {
@@ -14,7 +14,27 @@ export function shiftKey(key: string, days: number) {
   return toKey(d);
 }
 
-const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+export function monthKey(date: string) {
+  return date.slice(0, 7);
+}
+
+export function shiftMonth(month: string, months: number) {
+  const d = new Date(`${month}-01T00:00:00`);
+  d.setMonth(d.getMonth() + months);
+  return monthKey(toKey(d));
+}
+
+export function monthGrid(month: string) {
+  const first = new Date(`${month}-01T00:00:00`);
+  const last = new Date(first);
+  last.setMonth(last.getMonth() + 1, 0);
+  const offset = first.getDay();
+  return Array.from({ length: offset + last.getDate() }, (_, i) =>
+    i < offset ? null : `${month}-${pad(i - offset + 1)}`,
+  );
+}
+
+export const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
 
 /** '오늘', '어제', 또는 '12월 3일 수요일' */
 export function dateTitle(key: string) {

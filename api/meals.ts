@@ -8,7 +8,24 @@ export async function GET(req: Request) {
   const denied = await requireAuth(req);
   if (denied) return denied;
 
-  const date = new URL(req.url).searchParams.get("date");
+  const params = new URL(req.url).searchParams;
+  const date = params.get("date");
+  const month = params.get("month");
+  if (date === null && month !== null) {
+    if (!/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      return Response.json({ error: "month=YYYY-MM 가 필요해요." }, { status: 400 });
+    }
+
+    const start = `${month}-01`;
+    const rows = await sql`
+      select distinct to_char(eaten_on, 'YYYY-MM-DD') as day
+      from meals
+      where eaten_on >= ${start}::date and eaten_on < ${start}::date + interval '1 month'
+      order by day
+    `;
+    return Response.json({ days: rows.map((row) => row.day) });
+  }
+
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return Response.json({ error: "date=YYYY-MM-DD 가 필요해요." }, { status: 400 });
   }

@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import styled from "@emotion/styled";
 import { api } from "../lib/api";
-import { dateSubtitle, dateTitle, shiftKey, todayKey } from "../lib/date";
+import { dateSubtitle, dateTitle, monthKey, shiftKey, todayKey } from "../lib/date";
 import { sumNutrients } from "../lib/nutrition";
 import { MEAL_EMOJI, MEAL_TYPES, type Meal, type MealItem } from "../lib/types";
 import { color, MAX_WIDTH } from "../styles/theme";
+import { CalendarSheet } from "./CalendarSheet";
 import { ConfirmSheet } from "./ConfirmSheet";
 import { MealList } from "./MealList";
 import { SummaryCard } from "./SummaryCard";
 import { Button, Dots, TextField } from "./ui";
 
 type MealType = (typeof MEAL_TYPES)[number];
+const EMPTY_MEALS: Meal[] = [];
 
 function guessMealType(): MealType {
   const h = new Date().getHours();
@@ -22,31 +24,67 @@ function guessMealType(): MealType {
 
 export function Home() {
   const [date, setDate] = useState(todayKey);
-  const [meals, setMeals] = useState<Meal[]>([]);
+  const [mealResult, setMealResult] = useState<{ date: string; meals: Meal[] }>();
+  const [mealRevision, setMealRevision] = useState(0);
+  const meals = mealResult?.date === date ? mealResult.meals : EMPTY_MEALS;
   const [mealType, setMealType] = useState<MealType>(guessMealType);
   const [text, setText] = useState("");
   const [draft, setDraft] = useState<{ raw: string; items: MealItem[] } | null>(null);
   const [busy, setBusy] = useState<"parse" | "save" | null>(null);
   const [toast, setToast] = useState("");
   const [savedFoods, setSavedFoods] = useState<Set<string>>(new Set());
-  const dateInput = useRef<HTMLInputElement>(null);
+  const [calendarMonth, setCalendarMonth] = useState<string | null>(null);
+  const [recordedDays, setRecordedDays] = useState(() => new Map<string, Set<string>>());
+  const monthRequests = useRef(new Map<string, symbol>());
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast((t) => (t === msg ? "" : t)), 2500);
   }, []);
 
-  const loadMeals = useCallback(
-    (d: string) =>
-      api<{ meals: Meal[] }>(`/api/meals?date=${d}`)
-        .then((r) => setMeals(r.meals))
-        .catch((e: Error) => showToast(e.message)),
-    [showToast],
-  );
+  useEffect(() => {
+    let active = true;
+    api<{ meals: Meal[] }>(`/api/meals?date=${date}`)
+      .then((r) => {
+        if (active) setMealResult({ date, meals: r.meals });
+      })
+      .catch((e: Error) => {
+        if (active) showToast(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [date, mealRevision, showToast]);
 
   useEffect(() => {
-    loadMeals(date);
-  }, [date, loadMeals]);
+    if (!calendarMonth || recordedDays.has(calendarMonth) || monthRequests.current.has(calendarMonth)) return;
+
+    const requests = monthRequests.current;
+    const request = Symbol();
+    requests.set(calendarMonth, request);
+    api<{ days: string[] }>(`/api/meals?month=${calendarMonth}`)
+      .then(({ days }) => {
+        if (requests.get(calendarMonth) !== request) return;
+        setRecordedDays((cache) => new Map(cache).set(calendarMonth, new Set(days)));
+      })
+      .catch((e: Error) => {
+        if (requests.get(calendarMonth) === request) showToast(e.message);
+      })
+      .finally(() => {
+        if (requests.get(calendarMonth) === request) requests.delete(calendarMonth);
+      });
+  }, [calendarMonth, recordedDays, showToast]);
+
+  function refreshMeals(affectedDate: string) {
+    const month = monthKey(affectedDate);
+    monthRequests.current.delete(month);
+    setRecordedDays((cache) => {
+      const next = new Map(cache);
+      next.delete(month);
+      return next;
+    });
+    setMealRevision((revision) => revision + 1);
+  }
 
   const total = useMemo(() => sumNutrients(meals), [meals]);
   const isToday = date === todayKey();
@@ -112,7 +150,7 @@ export function Home() {
       setDraft(null);
       setText("");
       showToast(`${mealType} 기록을 저장했어요`);
-      loadMeals(date);
+      refreshMeals(date);
     } catch (err) {
       showToast((err as Error).message);
     } finally {
@@ -124,44 +162,52 @@ export function Home() {
     try {
       await api(`/api/meals?id=${id}`, { method: "DELETE" });
       showToast("기록을 삭제했어요");
-      loadMeals(date);
+      refreshMeals(date);
     } catch (err) {
       showToast((err as Error).message);
     }
   }
 
   const closeSheet = useCallback(() => setDraft(null), []);
+  const closeCalendar = useCallback(() => setCalendarMonth(null), []);
+  const openCalendar = () => setCalendarMonth(monthKey(date));
 
   return (
     <Page>
-      <Header>
+      <Header inert={calendarMonth !== null}>
+        <CalendarButton aria-label="달력 열기" aria-haspopup="dialog" onClick={openCalendar}>
+          <svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <rect x="3" y="5" width="18" height="16" rx="3" />
+            <path d="M8 3v4m8-4v4M3 10h18" />
+          </svg>
+        </CalendarButton>
         <NavButton aria-label="이전 날" onClick={() => setDate((d) => shiftKey(d, -1))}>
           ‹
         </NavButton>
-        <TitleButton onClick={() => dateInput.current?.showPicker?.()}>
+        <TitleButton aria-haspopup="dialog" onClick={openCalendar}>
           <h1>{dateTitle(date)}</h1>
           <span>{dateSubtitle(date)}</span>
-          <HiddenDate
-            ref={dateInput}
-            type="date"
-            value={date}
-            max={todayKey()}
-            onChange={(e) => e.target.value && setDate(e.target.value)}
-            tabIndex={-1}
-            aria-hidden
-          />
         </TitleButton>
         <NavButton aria-label="다음 날" disabled={isToday} onClick={() => setDate((d) => shiftKey(d, 1))}>
           ›
         </NavButton>
       </Header>
 
-      <Content>
+      <Content inert={calendarMonth !== null}>
         <SummaryCard total={total} />
         <MealList meals={meals} onDelete={deleteMeal} />
       </Content>
 
-      <Composer onSubmit={analyze}>
+      <Composer inert={calendarMonth !== null} onSubmit={analyze}>
         <Chips role="radiogroup" aria-label="식사 구분">
           {MEAL_TYPES.map((t) => (
             <Chip
@@ -191,7 +237,7 @@ export function Home() {
         </InputRow>
       </Composer>
 
-      {draft && (
+      {draft && !calendarMonth && (
         <ConfirmSheet
           mealType={mealType}
           items={draft.items}
@@ -203,6 +249,20 @@ export function Home() {
           onSaveFood={saveFood}
           onConfirm={confirm}
           onClose={closeSheet}
+        />
+      )}
+
+      {calendarMonth && (
+        <CalendarSheet
+          month={calendarMonth}
+          selectedDate={date}
+          recordedDays={recordedDays.get(calendarMonth)}
+          onMonthChange={setCalendarMonth}
+          onSelect={(day) => {
+            setDate(day);
+            closeCalendar();
+          }}
+          onClose={closeCalendar}
         />
       )}
 
@@ -226,6 +286,7 @@ const Header = styled.header`
 `;
 
 const NavButton = styled.button`
+  flex-shrink: 0;
   width: 40px;
   height: 40px;
   border-radius: 50%;
@@ -242,8 +303,12 @@ const NavButton = styled.button`
   }
 `;
 
+const CalendarButton = styled(NavButton)`
+  display: grid;
+  place-items: center;
+`;
+
 const TitleButton = styled.button`
-  position: relative;
   flex: 1;
   text-align: left;
   padding: 0 4px;
@@ -257,16 +322,6 @@ const TitleButton = styled.button`
     font-size: 14px;
     color: ${color.grey500};
   }
-`;
-
-const HiddenDate = styled.input`
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
 `;
 
 const Content = styled.main`
