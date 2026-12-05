@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { recoverBrand } from "../api/_lib/brand.ts";
+import { buildFallbackSplitItem, recoverBrand } from "../api/_lib/brand.ts";
 
 const cases = [
   ["본도시락 제육덮밥1", "제육덮밥", [], "본도시락"],
@@ -16,3 +16,16 @@ for (const [input, name, knownBrands, expected] of cases) {
 }
 
 console.log(`Passed ${cases.length} brand recovery checks.`);
+
+const fallbackCases = [
+  ["본도시락 제육도시락", "본도시락", "제육도시락"],
+  ["제육덮밥", null, "제육덮밥"],
+];
+
+for (const [input, brand, name] of fallbackCases) {
+  assert.deepEqual(buildFallbackSplitItem(input, ["본도시락", "한솥"]), {
+    input, name, brand, quantity: 1, explicitGrams: null,
+  });
+}
+
+console.log(`Passed ${fallbackCases.length} split fallback checks.`);

@@ -20,3 +20,14 @@ export function recoverBrand(input: string, name: string, knownBrands: readonly 
 
   return knownBrands.find((brand) => mentionsBrand(input, name, brand)) ?? null;
 }
+
+export function buildFallbackSplitItem(input: string, knownBrands: readonly string[] = []) {
+  const text = input.trim();
+  const normalized = text.toLowerCase();
+  const brands = [...knownBrands].sort((a, b) => b.length - a.length);
+  const brand = brands.find((candidate) => candidate.length > 0
+    && normalized.startsWith(candidate.toLowerCase())
+    && /^\s/u.test(text.slice(candidate.length))) ?? null;
+  const name = brand === null ? text : text.slice(brand.length).trimStart();
+  return { input, name, brand, quantity: 1, explicitGrams: null };
+}

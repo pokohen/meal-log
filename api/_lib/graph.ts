@@ -3,7 +3,7 @@ import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 import { embed, generateText, Output } from "ai";
 import { z } from "zod";
 import type { Food, MealItem, Nutrients, ParseAnswer, ParseQuestion, ParseResult } from "../../src/lib/types.js";
-import { mentionsBrand, recoverBrand } from "./brand.js";
+import { buildFallbackSplitItem, mentionsBrand, recoverBrand } from "./brand.js";
 import { lookupFoodOnWeb } from "./claude.js";
 import { sql } from "./db.js";
 import { hasExplicitQuantity, topicParticle } from "./quantity.js";
@@ -76,10 +76,7 @@ function questionSubject(parsed: SplitItem[], index: number) {
 
 async function split({ text, foods }: typeof State.State) {
   const dictionary = foods.map(({ name, aliases }) => ({ name, aliases }));
-  const { output } = await generateText({
-    model: MODEL,
-    output: Output.object({ schema: z.object({ items: z.array(SplitItemSchema) }) }),
-    prompt: `사용자가 먹은 음식을 '이름+수량' 형태로 짧게 적었다. 각 항목을 입력 순서대로 분리하라.
+  const prompt = `사용자가 먹은 음식을 '이름+수량' 형태로 짧게 적었다. 각 항목을 입력 순서대로 분리하라.
 
 규칙:
 - 공백, 쉼표, 줄바꿈으로 항목이 나뉜다. 붙여 쓴 경우(예: "밥1김치조금")도 나눈다.
@@ -92,17 +89,32 @@ async function split({ text, foods }: typeof State.State) {
 - 음식이 아닌 내용은 무시한다.
 
 내 사전: ${JSON.stringify(dictionary)}
-입력: ${text}`,
+입력: ${text}`;
+  const generateSplit = (prompt: string) => generateText({
+    model: MODEL,
+    temperature: 0,
+    output: Output.object({ schema: z.object({ items: z.array(SplitItemSchema) }) }),
+    prompt,
   });
+  let { output } = await generateSplit(prompt);
+  if (output.items.length === 0 && text.trim() !== "") {
+    console.warn("Split returned no items", { attempt: 1 });
+    ({ output } = await generateSplit(`${prompt}\n이 입력은 사용자가 먹은 음식이다. 반드시 한 개 이상의 항목을 반환하라.`));
+  }
+
+  const useFallback = output.items.length === 0 && text.trim() !== "";
+  if (useFallback) console.warn("Split returned no items", { attempt: 2 });
+
   const parsed = output.items.map((item) => item.brand === null
     ? { ...item, brand: recoverBrand(item.input, item.name, []) }
     : item);
-  if (!parsed.some(({ brand }) => brand === null)) return { parsed };
+  if (!useFallback && !parsed.some(({ brand }) => brand === null)) return { parsed };
 
   const rows = await sql`
     select distinct brand from food_items where brand is not null order by brand
   ` as { brand: string }[];
   const knownBrands = rows.map(({ brand }) => brand);
+  if (useFallback) return { parsed: [buildFallbackSplitItem(text, knownBrands)] };
   return {
     parsed: parsed.map((item) => item.brand === null
       ? { ...item, brand: recoverBrand(item.input, item.name, knownBrands) }
