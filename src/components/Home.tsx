@@ -10,6 +10,8 @@ import { CalendarSheet } from "./CalendarSheet";
 import { CalendarView } from "./CalendarView";
 import { ConfirmSheet } from "./ConfirmSheet";
 import { MealList } from "./MealList";
+import { ExerciseCard } from "./ExerciseCard";
+import { WeekSummary } from "./WeekSummary";
 import { SummaryCard } from "./SummaryCard";
 import { QuestionThread, type QuestionTurn } from "./QuestionThread";
 import { AppFooter } from "./AppFooter";
@@ -33,8 +35,10 @@ function guessMealType(): MealType {
 
 export function Home() {
   const [date, setDate] = useState(todayKey);
-  const [mealResult, setMealResult] = useState<{ date: string; meals: Meal[] }>();
+  const [mealResult, setMealResult] = useState<{ date: string; revision: number; meals: Meal[] }>();
   const [mealRevision, setMealRevision] = useState(0);
+  const [dayRevisions, setDayRevisions] = useState<Record<string, number>>({});
+  const dayRevision = dayRevisions[date] ?? 0;
   const meals = mealResult?.date === date ? mealResult.meals : EMPTY_MEALS;
   const [mealType, setMealType] = useState<MealType>(guessMealType);
   const [text, setText] = useState("");
@@ -66,7 +70,7 @@ export function Home() {
     let active = true;
     api<{ meals: Meal[] }>(`/api/meals?date=${date}`)
       .then((r) => {
-        if (active) setMealResult({ date, meals: r.meals });
+        if (active) setMealResult({ date, revision: dayRevision, meals: r.meals });
       })
       .catch((e: Error) => {
         if (active) showToast(e.message);
@@ -74,7 +78,7 @@ export function Home() {
     return () => {
       active = false;
     };
-  }, [date, mealRevision, showToast]);
+  }, [date, dayRevision, showToast]);
 
   useEffect(() => {
     if (!visibleMonth || recordedDays.has(visibleMonth) || monthRequests.current.has(visibleMonth)) return;
@@ -104,6 +108,7 @@ export function Home() {
       return next;
     });
     setMealRevision((revision) => revision + 1);
+    setDayRevisions((revisions) => ({ ...revisions, [affectedDate]: (revisions[affectedDate] ?? 0) + 1 }));
   }
 
   const total = useMemo(() => sumNutrients(meals), [meals]);
@@ -267,6 +272,7 @@ export function Home() {
             onMonthChange={setPanelMonth}
             onSelect={selectDate}
           />
+          <WeekSummary selectedDate={date} mealRevision={mealRevision} onSelect={selectDate} />
         </CalendarPanel>
       )}
       <Column>
@@ -304,6 +310,11 @@ export function Home() {
         <Content inert={sheetMonth !== null}>
           {isDesktop && composer}
           <SummaryCard total={total} />
+          <ExerciseCard
+            key={`${date}:${dayRevision}`}
+            date={date}
+            kcal={mealResult?.revision === dayRevision ? total.kcal : 0}
+          />
           <MealList meals={meals} onDelete={deleteMeal} />
           <AppFooter showFlowLink />
         </Content>
@@ -326,6 +337,7 @@ export function Home() {
 
       {sheetMonth && (
         <CalendarSheet
+          mealRevision={mealRevision}
           month={sheetMonth}
           selectedDate={date}
           recordedDays={recordedDays.get(sheetMonth)}

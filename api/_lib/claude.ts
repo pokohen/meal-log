@@ -3,7 +3,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { NutrientsSchema } from "./schemas.js";
 
-const MODEL = process.env.LOOKUP_MODEL || "claude-opus-5-5";
+export const MODEL = process.env.LOOKUP_MODEL || "claude-opus-5-5";
 
 export const LookupSchema = z.object({
   found: z.boolean(),
@@ -16,6 +16,42 @@ export const LookupSchema = z.object({
   isEstimate: z.boolean(),
 });
 
+export async function searchWithClaude(client: Anthropic, prompt: string, maxUses: number) {
+  const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: prompt }];
+  const notes: string[] = [];
+  const sources = new Map<string, string>();
+
+  for (let round = 0; round < 3; round++) {
+    const response = await client.beta.messages.create({
+      model: MODEL,
+      max_tokens: 16000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: "low" },
+      tools: [{
+        type: "web_search_20260318",
+        name: "web_search",
+        max_uses: maxUses,
+        user_location: { type: "approximate", country: "KR" },
+      }],
+      messages,
+    });
+    if (response.stop_reason === "refusal") throw new Error("Claude refused web search");
+    for (const block of response.content) {
+      if (block.type === "text") notes.push(block.text);
+      if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
+        for (const result of block.content) {
+          if (result.type === "web_search_result") sources.set(result.url, result.title);
+        }
+      }
+    }
+    if (response.stop_reason !== "pause_turn") break;
+    messages.push({ role: "assistant", content: response.content });
+  }
+  if (!notes.some((note) => note.trim())) throw new Error("Claude returned no research notes");
+  return { notes, sources };
+}
+
 export async function lookupFoodOnWeb(name: string, brand: string | null) {
   let stage = "search";
   try {
@@ -24,43 +60,9 @@ export async function lookupFoodOnWeb(name: string, brand: string | null) {
     const searchPrompt = brand === null
       ? `한국의 일반·직접 만든 음식 "${food}"의 영양성분을 식품의약품안전처 식품영양성분DB 또는 일반 레시피 기준으로 찾아라. 특정 브랜드 제품은 제외한다.`
       : `한국 제품 또는 메뉴 "${food}"의 공식 영양성분을 찾아라. 브랜드 공식 사이트 또는 식품의약품안전처 식품영양성분DB를 우선한다.`;
-    const messages: Anthropic.Beta.BetaMessageParam[] = [{
-      role: "user",
-      content: `${searchPrompt}
+    const { notes, sources } = await searchWithClaude(client, `${searchPrompt}
 1회 제공량(g), 1회 제공량당 열량(kcal), 탄수화물(g), 단백질(g), 지방(g), 나트륨(mg), 출처 URL을 알려라.
-공식 자료가 없으면 없다고 밝히고 추정값임을 명확히 표시하라.`,
-    }];
-    const notes: string[] = [];
-    const sources = new Map<string, string>();
-
-    for (let round = 0; round < 3; round++) {
-      const response = await client.beta.messages.create({
-        model: MODEL,
-        max_tokens: 16000,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        output_config: { effort: "low" },
-        tools: [{
-          type: "web_search_20260318",
-          name: "web_search",
-          max_uses: 4,
-          user_location: { type: "approximate", country: "KR" },
-        }],
-        messages,
-      });
-      if (response.stop_reason === "refusal") throw new Error("Claude refused web search");
-      for (const block of response.content) {
-        if (block.type === "text") notes.push(block.text);
-        if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
-          for (const result of block.content) {
-            if (result.type === "web_search_result") sources.set(result.url, result.title);
-          }
-        }
-      }
-      if (response.stop_reason !== "pause_turn") break;
-      messages.push({ role: "assistant", content: response.content });
-    }
-    if (!notes.some((note) => note.trim())) throw new Error("Claude returned no research notes");
+공식 자료가 없으면 없다고 밝히고 추정값임을 명확히 표시하라.`, 4);
 
     stage = "structure";
     const response = await client.messages.parse({

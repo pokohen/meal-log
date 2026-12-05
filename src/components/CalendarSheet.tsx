@@ -3,10 +3,11 @@ import styled from "@emotion/styled";
 import { keyframes } from "@emotion/react";
 import { color, MAX_WIDTH, radius } from "../styles/theme";
 import { CalendarView, type CalendarViewProps } from "./CalendarView";
+import { WeekSummary } from "./WeekSummary";
 
-type Props = CalendarViewProps & { onClose: () => void };
+type Props = CalendarViewProps & { onClose: () => void; mealRevision: number };
 
-export function CalendarSheet({ onClose, ...viewProps }: Props) {
+export function CalendarSheet({ onClose, mealRevision, ...viewProps }: Props) {
   const sheet = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -31,6 +32,7 @@ export function CalendarSheet({ onClose, ...viewProps }: Props) {
       <Sheet ref={sheet} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="calendar-title">
         <Handle />
         <CalendarView {...viewProps} />
+        <WeekSummary selectedDate={viewProps.selectedDate} mealRevision={mealRevision} onSelect={viewProps.onSelect} />
       </Sheet>
     </>
   );

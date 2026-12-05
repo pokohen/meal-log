@@ -63,3 +63,13 @@ create table if not exists food_items (
 create unique index if not exists food_items_name_brand_idx on food_items (lower(name), coalesce(lower(brand), ''));
 create index if not exists food_items_name_trgm_idx on food_items using gin (name gin_trgm_ops);
 create index if not exists food_items_embedding_idx on food_items using hnsw (embedding vector_cosine_ops);
+
+-- 목표 열량과 섭취 열량 구간별 운동 추천 캐시
+create table if not exists exercise_recs (
+  id serial primary key,
+  kcal_bucket int not null,
+  goal int not null,
+  result jsonb not null,
+  created_at timestamptz default now(),
+  unique (kcal_bucket, goal)
+);

@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { MEAL_TYPES } from "../../src/lib/types.js";
 
+export const DateSchema = z.iso.date().refine((day) => !day.startsWith("0000-"));
+
 export const NutrientsSchema = z.object({
   kcal: z.number().describe("열량 kcal"),
   carbs: z.number().describe("탄수화물 g"),

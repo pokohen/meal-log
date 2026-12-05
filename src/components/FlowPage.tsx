@@ -9,6 +9,7 @@ const storage = [
   ["foods", "식사 기록 저장 직후, 사전 밖의 음식마다", "브랜드를 포함한 표시 이름, 단위, 단위당 중량, 100g당 영양성분"],
   ["food_items", "Claude 웹 조회 결과를 구조화한 뒤", "음식명, 브랜드, 제공량, 100g당 영양성분, 출처 URL(있는 경우), 추정 여부"],
   ["meals", "확인 화면에서 ‘기록하기’를 누를 때", "날짜, 식사 구분, 원문, 음식 항목, 영양 합계"],
+  ["exercise_recs", "해당 열량 구간과 목표에 추천이 없을 때", "섭취 열량 구간, 하루 목표, 추천 운동과 영상"],
   ["checkpoints (checkpoint_* 포함)", "그래프 실행 중 및 브랜드 질문으로 대기할 때", "요청을 이어서 실행할 수 있도록 스레드별 그래프 상태 저장"],
 ];
 
@@ -91,6 +92,11 @@ export function FlowPage() {
               <ServiceDiagram />
             </DiagramView>
             <Note>다음에 같은 음식이 내 사전에 일치하면 Claude 웹 검색 없이 사전의 값으로 바로 계산해요.</Note>
+            <Note>
+              <strong>운동 추천</strong> · <code>POST /api/exercise</code>에서 선택한 날의 열량을 합산해요.
+              같은 열량 구간과 목표로 저장한 추천이 없으면 Claude 웹 검색으로 운동과 영상을 찾고
+              <code>exercise_recs</code>에 저장해요.
+            </Note>
           </Card>
 
           <Card>

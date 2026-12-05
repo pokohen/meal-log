@@ -3,13 +3,35 @@ import { sql } from "./_lib/db.js";
 import { upsertFood } from "./_lib/foods.js";
 import { itemNutrients, sumNutrients } from "../src/lib/nutrition.js";
 import type { Meal } from "../src/lib/types.js";
-import { SaveMealSchema } from "./_lib/schemas.js";
+import { z } from "zod";
+import { DateSchema, SaveMealSchema } from "./_lib/schemas.js";
+
+const RangeSchema = z.object({ from: DateSchema, to: DateSchema }).refine(({ from, to }) =>
+  from <= to && Date.parse(to) - Date.parse(from) <= 30 * 86_400_000,
+);
 
 export async function GET(req: Request) {
   const denied = await requireAuth(req);
   if (denied) return denied;
 
   const params = new URL(req.url).searchParams;
+  if (params.has("from") || params.has("to")) {
+    const range = RangeSchema.safeParse({ from: params.get("from"), to: params.get("to") });
+    if (!range.success) {
+      return Response.json({ error: "조회 기간은 YYYY-MM-DD 형식으로 최대 31일까지 지정해 주세요." }, { status: 400 });
+    }
+
+    const { from, to } = range.data;
+    const rows = await sql`
+      select to_char(eaten_on, 'YYYY-MM-DD') as day, sum(kcal) as kcal
+      from meals
+      where eaten_on between ${from}::date and ${to}::date
+      group by eaten_on
+      order by eaten_on
+    `;
+    return Response.json({ days: rows.map(({ day, kcal }) => ({ day, kcal: Number(kcal) })) });
+  }
+
   const date = params.get("date");
   const month = params.get("month");
   if (date === null && month !== null) {
