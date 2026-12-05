@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import styled from "@emotion/styled";
-import { api } from "../lib/api";
+import { api, streamApi } from "../lib/api";
 import { dateSubtitle, dateTitle, monthKey, shiftKey, todayKey } from "../lib/date";
 import { sumNutrients } from "../lib/nutrition";
-import { MEAL_EMOJI, MEAL_TYPES, type Meal, type MealItem, type ParseAnswer, type ParseResult } from "../lib/types";
+import { MEAL_EMOJI, MEAL_TYPES, type Meal, type MealItem, type ParseAnswer, type ParseResult, type StreamEvent } from "../lib/types";
 import { useIsDesktop } from "../lib/useIsDesktop";
 import { color, DESKTOP_MIN, MAX_WIDTH, radius } from "../styles/theme";
 import { CalendarSheet } from "./CalendarSheet";
@@ -13,11 +13,17 @@ import { MealList } from "./MealList";
 import { ExerciseCard } from "./ExerciseCard";
 import { WeekSummary } from "./WeekSummary";
 import { SummaryCard } from "./SummaryCard";
+import { ParseProgress } from "./ParseProgress";
 import { QuestionThread, type QuestionTurn } from "./QuestionThread";
 import { AppFooter } from "./AppFooter";
 import { Button, Chip, Dots, TextField } from "./ui";
 
 type MealType = (typeof MEAL_TYPES)[number];
+const STEP_NAMES = new Map([
+  ["split", "음식 나누기"],
+  ["resolve", "검색"],
+  ["webLookup", "웹 검색"],
+]);
 const EMPTY_MEALS: Meal[] = [];
 const PANEL_WIDTH = 320;
 const COLUMN_GAP = 24;
@@ -49,6 +55,8 @@ export function Home() {
     raw: string;
     turns: QuestionTurn[];
   } | null>(null);
+  const [progress, setProgress] = useState("");
+  const [completed, setCompleted] = useState<string[]>([]);
   const pendingAnswer = useRef<symbol | null>(null);
   const [toast, setToast] = useState("");
   const isDesktop = useIsDesktop();
@@ -114,17 +122,32 @@ export function Home() {
   const total = useMemo(() => sumNutrients(meals), [meals]);
   const isToday = date === todayKey();
 
+  function onParseEvent(event: StreamEvent) {
+    if (event.type === "progress") {
+      setProgress(event.label);
+    } else {
+      const step = STEP_NAMES.get(event.node);
+      if (step) setCompleted((steps) => steps.includes(step) ? steps : [...steps, step]);
+    }
+  }
+
+  function clearProgress() {
+    setProgress("");
+    setCompleted([]);
+  }
+
   async function analyze(e: React.FormEvent) {
     e.preventDefault();
     const raw = text.trim();
     if (!raw || busy || thread) return;
     setBusy("parse");
     try {
-      const result = await api<ParseResult>("/api/parse", { body: { text: raw } });
+      const result = await streamApi<ParseResult>("/api/parse", { text: raw }, onParseEvent);
       handleParseResult(result, raw, []);
     } catch (err) {
       showToast((err as Error).message);
     } finally {
+      clearProgress();
       setBusy(null);
     }
   }
@@ -151,19 +174,25 @@ export function Home() {
     );
     setThread({ ...thread, turns });
     try {
-      const result = await api<ParseResult>("/api/parse-answer", { body: { threadId: thread.id, answer } });
+      const result = await streamApi<ParseResult>("/api/parse-answer", { threadId: thread.id, answer }, (event) => {
+        if (pendingAnswer.current === request) onParseEvent(event);
+      });
       if (pendingAnswer.current === request) handleParseResult(result, thread.raw, turns);
     } catch (err) {
       if (pendingAnswer.current !== request) return;
       setThread(thread);
       showToast((err as Error).message);
     } finally {
-      if (pendingAnswer.current === request) pendingAnswer.current = null;
+      if (pendingAnswer.current === request) {
+        pendingAnswer.current = null;
+        clearProgress();
+      }
     }
   }
 
   function cancelThread() {
     pendingAnswer.current = null;
+    clearProgress();
     setThread(null);
   }
 
@@ -228,6 +257,8 @@ export function Home() {
     </>
   );
 
+  const parseStatus = <ParseProgress label={progress || "분석 중"} completed={completed} />;
+
   const composer = (
     <Composer inert={sheetMonth !== null} onSubmit={analyze}>
       <Chips role="radiogroup" aria-label="식사 구분">
@@ -257,7 +288,10 @@ export function Home() {
           {busy === "parse" ? <Dots /> : "분석"}
         </Button>
       </InputRow>
-      {thread && <QuestionThread turns={thread.turns} onAnswer={answerQuestion} onCancel={cancelThread} />}
+      {busy === "parse" && parseStatus}
+      {thread && (
+        <QuestionThread turns={thread.turns} progress={parseStatus} onAnswer={answerQuestion} onCancel={cancelThread} />
+      )}
     </Composer>
   );
 

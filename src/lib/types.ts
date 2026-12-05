@@ -46,6 +46,15 @@ export type ParseResult =
   | { status: "done"; items: MealItem[] }
   | { status: "question"; threadId: string; question: ParseQuestion };
 
+export type StreamEvent =
+  | { type: "progress"; step: "split" | "resolve" | "webLookup" | "question" | "assemble"; label: string; item?: string }
+  | { type: "node"; node: string };
+
+export type StreamMessage<T> =
+  | StreamEvent
+  | { type: "result"; result: T }
+  | { type: "error"; message: string };
+
 export type Meal = {
   id: number;
   meal_type: string;

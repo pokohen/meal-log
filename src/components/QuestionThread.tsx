@@ -1,19 +1,20 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import styled from "@emotion/styled";
 import type { ParseAnswer, ParseQuestion } from "../lib/types";
 import { color, radius } from "../styles/theme";
-import { Button, Chip, Dots, TextField } from "./ui";
+import { Button, Chip, TextField } from "./ui";
 
 export type QuestionTurn = { question: ParseQuestion; reply?: string };
 type AnswerHandler = (answer: ParseAnswer, label: string) => void;
 
 type Props = {
   turns: QuestionTurn[];
+  progress: ReactNode;
   onAnswer: AnswerHandler;
   onCancel: () => void;
 };
 
-export function QuestionThread({ turns, onAnswer, onCancel }: Props) {
+export function QuestionThread({ turns, progress, onAnswer, onCancel }: Props) {
   const log = useRef<HTMLDivElement>(null);
   const waiting = turns.at(-1)?.reply !== undefined;
 
@@ -34,8 +35,8 @@ export function QuestionThread({ turns, onAnswer, onCancel }: Props) {
             {reply !== undefined && <Reply>{reply}</Reply>}
           </Turn>
         ))}
-        {waiting && <Bubble><Dots /></Bubble>}
       </Log>
+      {waiting && progress}
     </Thread>
   );
 }

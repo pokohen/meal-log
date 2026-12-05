@@ -1,8 +1,8 @@
-import { Annotation, Command, END, interrupt, START, StateGraph } from "@langchain/langgraph";
+import { Annotation, Command, END, interrupt, START, StateGraph, type LangGraphRunnableConfig } from "@langchain/langgraph";
 import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 import { embed, generateText, Output } from "ai";
 import { z } from "zod";
-import type { Food, MealItem, Nutrients, ParseAnswer, ParseQuestion, ParseResult } from "../../src/lib/types.js";
+import type { Food, MealItem, Nutrients, ParseAnswer, ParseQuestion, ParseResult, StreamEvent } from "../../src/lib/types.js";
 import { buildFallbackSplitItem, mentionsBrand, recoverBrand } from "./brand.js";
 import { lookupFoodOnWeb } from "./claude.js";
 import { sql } from "./db.js";
@@ -74,7 +74,14 @@ function questionSubject(parsed: SplitItem[], index: number) {
   return `${ordinal}'${name}'${topicParticle(name)}`;
 }
 
-async function split({ text, foods }: typeof State.State) {
+type Progress = Omit<Extract<StreamEvent, { type: "progress" }>, "type">;
+
+function writeProgress(config: LangGraphRunnableConfig, progress: Progress) {
+  config.writer?.(progress);
+}
+
+async function split({ text, foods }: typeof State.State, config: LangGraphRunnableConfig) {
+  writeProgress(config, { step: "split", label: "음식을 나누는 중" });
   const dictionary = foods.map(({ name, aliases }) => ({ name, aliases }));
   const prompt = `사용자가 먹은 음식을 '이름+수량' 형태로 짧게 적었다. 각 항목을 입력 순서대로 분리하라.
 
@@ -205,7 +212,8 @@ async function searchFoods(item: SplitItem) {
   return match ? fromRow(match) : null;
 }
 
-async function resolve({ parsed, foods }: typeof State.State) {
+async function resolve({ parsed, foods }: typeof State.State, config: LangGraphRunnableConfig) {
+  writeProgress(config, { step: "resolve", label: "내 사전·저장된 음식에서 찾는 중" });
   const dictionary = new Map<string, Food>();
   for (const food of foods) {
     for (const name of [food.name, ...food.aliases]) dictionary.set(name, food);
@@ -263,7 +271,7 @@ async function findAnsweredFood(
   return rows[0];
 }
 
-async function askBrand(state: typeof State.State) {
+async function askBrand(state: typeof State.State, config: LangGraphRunnableConfig) {
   const itemIndex = nextAmbiguous(state);
   const item = state.parsed[itemIndex];
   const candidates = state.resolved[itemIndex]?.candidates;
@@ -281,6 +289,7 @@ async function askBrand(state: typeof State.State) {
     { label: "일반·직접 만든 것", answer: { type: "generic" } },
     { label: "기타", answer: { type: "brand" }, needsText: true },
   );
+  writeProgress(config, { step: "question", label: "질문을 준비하는 중" });
   const answer = interrupt<ParseQuestion, ParseAnswer>({
     itemIndex,
     itemText: item.input,
@@ -344,11 +353,12 @@ async function lookupItem(item: SplitItem): Promise<ResolvedItem> {
   return { name, brand, unit, gramsPerUnit, per100g, source, sourceUrl: sourceUrl ?? undefined };
 }
 
-async function webLookup({ parsed, resolved, unresolvedIdx }: typeof State.State) {
-  const matches = await Promise.all(unresolvedIdx.map(async (index) => ({
-    index,
-    food: await lookupItem(parsed[index]),
-  })));
+async function webLookup({ parsed, resolved, unresolvedIdx }: typeof State.State, config: LangGraphRunnableConfig) {
+  const matches = await Promise.all(unresolvedIdx.map(async (index) => {
+    const item = parsed[index];
+    writeProgress(config, { step: "webLookup", label: `'${item.name}' 웹에서 찾는 중`, item: item.name });
+    return { index, food: await lookupItem(item) };
+  }));
   const updated = [...resolved];
   for (const { index, food } of matches) updated[index] = food;
   return { resolved: updated };
@@ -362,7 +372,7 @@ function afterQuantity(state: typeof State.State) {
   return nextQuantity(state) === -1 ? "assemble" : "askQuantity";
 }
 
-function askQuantity(state: typeof State.State) {
+function askQuantity(state: typeof State.State, config: LangGraphRunnableConfig) {
   const itemIndex = nextQuantity(state);
   const item = state.parsed[itemIndex];
   const unit = normalizeUnit(state.resolved[itemIndex]?.unit ?? "") || "인분";
@@ -372,6 +382,7 @@ function askQuantity(state: typeof State.State) {
     isDefault: value === 1,
   }));
   options.push({ label: "직접 입력", answer: { type: "quantity" }, needsText: true, unit });
+  writeProgress(config, { step: "question", label: "질문을 준비하는 중" });
   const answer = interrupt<ParseQuestion, ParseAnswer>({
     itemIndex,
     itemText: item.input,
@@ -382,7 +393,8 @@ function askQuantity(state: typeof State.State) {
   return { quantities: { ...state.quantities, [itemIndex]: answer.value } };
 }
 
-function assemble({ parsed, resolved, quantities }: typeof State.State) {
+function assemble({ parsed, resolved, quantities }: typeof State.State, config: LangGraphRunnableConfig) {
+  writeProgress(config, { step: "assemble", label: "영양성분 계산 중" });
   const items = parsed.map((item, index): MealItem => {
     const food = resolved[index];
     if (!food) throw new Error(`Missing resolution for meal item ${index}`);
@@ -423,20 +435,54 @@ const graph = new StateGraph(State)
   .addEdge("assemble", END)
   .compile({ checkpointer });
 
-async function invokeParse(threadId: string, input: Parameters<typeof graph.invoke>[0]): Promise<ParseResult> {
-  const result: Awaited<ReturnType<typeof graph.invoke>> & {
-    __interrupt__?: { value: ParseQuestion }[];
-  } = await graph.invoke(input, { configurable: { thread_id: threadId } });
-  const pending = result.__interrupt__?.[0];
-  if (pending) return { status: "question", threadId, question: pending.value };
-  if (!result.items) throw new Error("Missing parse result");
-  return { status: "done", items: result.items };
+type Emit = (event: StreamEvent) => void;
+type ParseUpdate = {
+  __interrupt__?: { value: ParseQuestion }[];
+  assemble?: { items: MealItem[] };
+};
+
+async function runParseStream(
+  threadId: string,
+  input: Parameters<typeof graph.stream>[0],
+  emit: Emit,
+): Promise<ParseResult> {
+  const stream = await graph.stream(input, {
+    configurable: { thread_id: threadId },
+    streamMode: ["updates", "custom"],
+  });
+
+  let pending: ParseQuestion | undefined;
+  let items: MealItem[] | undefined;
+  for await (const chunk of stream) {
+    const [mode, data] = chunk as ["custom", Progress] | ["updates", ParseUpdate];
+    if (mode === "custom") {
+      emit({ type: "progress", ...data });
+    } else {
+      pending ??= data.__interrupt__?.[0]?.value;
+      items = data.assemble?.items ?? items;
+      for (const node of Object.keys(data)) {
+        if (node !== "__interrupt__" && node !== "__metadata__") emit({ type: "node", node });
+      }
+    }
+  }
+
+  if (pending) return { status: "question", threadId, question: pending };
+  if (!items) throw new Error("Missing parse result");
+  return { status: "done", items };
+}
+
+export function streamParse(text: string, foods: Food[], emit: Emit) {
+  return runParseStream(crypto.randomUUID(), { text, foods }, emit);
+}
+
+export function streamAnswer(threadId: string, answer: ParseAnswer, emit: Emit) {
+  return runParseStream(threadId, new Command({ resume: answer }), emit);
 }
 
 export function startParse(text: string, foods: Food[]) {
-  return invokeParse(crypto.randomUUID(), { text, foods });
+  return streamParse(text, foods, () => {});
 }
 
 export function answerParse(threadId: string, answer: ParseAnswer) {
-  return invokeParse(threadId, new Command({ resume: answer }));
+  return streamAnswer(threadId, answer, () => {});
 }

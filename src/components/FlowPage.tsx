@@ -79,6 +79,10 @@ export function FlowPage() {
               <strong>체크포인트</strong> · 질문하고 기다리는 동안 그래프 상태를 PostgresSaver로 Neon에
               저장해 다른 서버리스 요청에서 이어서 실행해요.
             </Note>
+            <Note>
+              <strong>실시간 진행 표시</strong> · <code>graph.stream</code>의 <code>streamMode</code> (updates + custom)
+              → NDJSON → 화면 진행 표시
+            </Note>
             <Legend>
               <li><strong>split</strong> · AI Gateway의 gpt-oss-120b가 입력을 분리하고 zod 스키마에 맞춰 출력해요.</li>
               <li><strong>resolve</strong> · 내 사전 이름·별칭, 글자 유사도와 브랜드, 임베딩 의미 검색 순으로 확인해요. 임베딩 생성에 실패하면 의미 검색을 건너뛰어요.</li>

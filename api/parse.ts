@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { requireAuth } from "./_lib/auth.js";
 import { listFoods } from "./_lib/foods.js";
-import { startParse } from "./_lib/graph.js";
+import { streamParse } from "./_lib/graph.js";
+import { parseStreamResponse } from "./_lib/parse-stream.js";
 
 export const maxDuration = 120;
 
@@ -14,10 +15,7 @@ export async function POST(req: Request) {
   const body = Body.safeParse(await req.json().catch(() => null));
   if (!body.success) return Response.json({ error: "입력이 비어 있어요." }, { status: 400 });
 
-  try {
-    return Response.json(await startParse(body.data.text, await listFoods()));
-  } catch (err) {
-    console.error("parse failed", err);
-    return Response.json({ error: "분석에 실패했어요. 다시 시도해 주세요." }, { status: 502 });
-  }
+  return parseStreamResponse("parse", "분석에 실패했어요. 다시 시도해 주세요.", async (emit) =>
+    streamParse(body.data.text, await listFoods(), emit),
+  );
 }
