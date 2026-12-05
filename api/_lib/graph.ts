@@ -3,6 +3,7 @@ import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 import { embed, generateText, Output } from "ai";
 import { z } from "zod";
 import type { Food, MealItem, Nutrients, ParseAnswer, ParseQuestion, ParseResult } from "../../src/lib/types.js";
+import { mentionsBrand, recoverBrand } from "./brand.js";
 import { lookupFoodOnWeb } from "./claude.js";
 import { sql } from "./db.js";
 import { NutrientsSchema } from "./schemas.js";
@@ -80,7 +81,20 @@ async function split({ text, foods }: typeof State.State) {
 내 사전: ${JSON.stringify(dictionary)}
 입력: ${text}`,
   });
-  return { parsed: output.items };
+  const parsed = output.items.map((item) => item.brand === null
+    ? { ...item, brand: recoverBrand(item.input, item.name, []) }
+    : item);
+  if (!parsed.some(({ brand }) => brand === null)) return { parsed };
+
+  const rows = await sql`
+    select distinct brand from food_items where brand is not null order by brand
+  ` as { brand: string }[];
+  const knownBrands = rows.map(({ brand }) => brand);
+  return {
+    parsed: parsed.map((item) => item.brand === null
+      ? { ...item, brand: recoverBrand(item.input, item.name, knownBrands) }
+      : item),
+  };
 }
 
 async function foodEmbedding(name: string, brand: string | null) {
@@ -135,22 +149,20 @@ async function searchFoods(item: SplitItem) {
     const best = strong.find(({ brand }) => normalizeBrand(brand) === explicitBrand);
     if (best) return fromRow(best);
   } else {
-    const input = item.input.toLowerCase();
-    const mentioned = strong.filter(({ brand }) => {
-      const normalized = normalizeBrand(brand);
-      return normalized && input.includes(normalized);
-    });
+    const mentioned = strong.filter(({ brand }) =>
+      brand !== null && mentionsBrand(item.input, item.name, brand),
+    );
     const mentionedBrands = new Set(mentioned.map(({ brand }) => normalizeBrand(brand)));
     if (mentionedBrands.size === 1) return fromRow(mentioned[0]);
 
-    const brands = new Set(strong.map(({ brand }) => normalizeBrand(brand)));
-    if (brands.size === 1) return fromRow(strong[0]);
-    if (brands.size > 1) {
+    const generic = strong.find(({ brand }) => brand === null);
+    if (strong.some(({ brand }) => brand !== null)) {
       return {
-        ...fromRow(strong.find(({ brand }) => brand === null) ?? strong[0]),
+        ...fromRow(generic ?? strong[0]),
         candidates: strong.map(({ id, name, brand }) => ({ id, name, brand })),
       };
     }
+    if (generic) return fromRow(generic);
   }
 
   const vector = await foodEmbedding(item.name, item.brand);
