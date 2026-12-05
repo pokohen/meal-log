@@ -249,7 +249,7 @@ export function Home() {
         <TextField
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="간장1 특란5 버터1 밥1"
+          placeholder="제육덮밥, 계란 2개, 밥 반공기"
           enterKeyHint="send"
           disabled={busy === "parse" || thread !== null}
         />

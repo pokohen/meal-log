@@ -28,15 +28,17 @@ export type Food = {
 export type ParseAnswer =
   | { type: "candidate"; id: number }
   | { type: "generic" }
-  | { type: "brand"; brand: string };
+  | { type: "brand"; brand: string }
+  | { type: "quantity"; value: number };
 
 export type ParseQuestion = {
   itemIndex: number;
   itemText: string;
   prompt: string;
   options: (
-    | { label: string; answer: Exclude<ParseAnswer, { type: "brand" }>; needsText?: false }
+    | { label: string; answer: Exclude<ParseAnswer, { type: "brand" }>; needsText?: false; isDefault?: boolean }
     | { label: string; answer: { type: "brand" }; needsText: true }
+    | { label: string; answer: { type: "quantity" }; needsText: true; unit: string }
   )[];
 };
 

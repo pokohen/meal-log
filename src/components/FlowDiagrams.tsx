@@ -56,7 +56,7 @@ function Arrow({ to, path, dashed = false }: { to: string; path: string; dashed?
 
 export function GraphDiagram() {
   return (
-    <Diagram id="graph-arrow" height={806} label="LangGraph 분석 흐름. 항목을 분리하고 음식을 찾은 뒤, 필요한 브랜드 질문과 웹 검색을 거쳐 계산합니다.">
+    <Diagram id="graph-arrow" height={806} label="LangGraph 분석 흐름. 항목을 분리하고 음식을 찾은 뒤, 필요한 브랜드 질문, 웹 조회, 수량 질문을 거쳐 계산합니다.">
       <Arrow to="graph-arrow" path="M400 48V68" />
       <Arrow to="graph-arrow" path="M400 162V184" />
       <Arrow to="graph-arrow" path="M400 278V302" />
@@ -84,6 +84,7 @@ export function GraphDiagram() {
         <text x="218" y="334">브랜드 후보 여러 개</text>
         <text x="573" y="334">DB에 없음</text>
         <text x="440" y="410">모두 찾음</text>
+        <text x="327" y="632">필요 시 수량 질문</text>
         <text x="103" y="587">애매한 항목이 더 있으면</text>
         <rect x="661" y="532" width="136" height="24" rx={radius.sm} fill={color.white} />
         <text x="729" y="549">실패 시 gpt-oss 추정</text>
@@ -145,7 +146,7 @@ export function ServiceDiagram() {
       <NodeBox x={407} y={70} width={186} title="POST /api/parse" />
       <NodeBox x={613} y={125} width={174} title="checkpoints" detail="질문 대기 상태" database />
       <NodeBox x={217} y={218} width={166} title="말풍선 질문" />
-      <NodeBox x={217} y={292} width={166} title="브랜드 답변 전송" />
+      <NodeBox x={217} y={292} width={166} title="브랜드·수량 답변 전송" />
       <NodeBox x={407} y={292} width={186} title="POST /api/parse-answer" titleSize={14} />
       <NodeBox x={613} y={325} width={174} title="food_items" detail="웹 검색 캐시 · 브랜드 · URL" database />
       <NodeBox x={217} y={374} width={166} title="확인 화면" detail="수량·중량 수정" />

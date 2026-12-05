@@ -6,6 +6,7 @@ import type { Food, MealItem, Nutrients, ParseAnswer, ParseQuestion, ParseResult
 import { mentionsBrand, recoverBrand } from "./brand.js";
 import { lookupFoodOnWeb } from "./claude.js";
 import { sql } from "./db.js";
+import { hasExplicitQuantity, topicParticle } from "./quantity.js";
 import { NutrientsSchema } from "./schemas.js";
 
 const MODEL = process.env.PARSE_MODEL || "openai/gpt-oss-120b";
@@ -55,11 +56,22 @@ const State = Annotation.Root({
   resolved: Annotation<(ResolvedItem | null)[]>(),
   unresolvedIdx: Annotation<number[]>(),
   answeredIdx: Annotation<number[]>(),
+  quantities: Annotation<Partial<Record<number, number>>>(),
   items: Annotation<MealItem[]>(),
 });
 
 function displayName({ name, brand }: { name: string; brand: string | null }) {
   return brand ? `${brand} ${name}` : name;
+}
+
+const ordinals = ["첫", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열"];
+
+function questionSubject(parsed: SplitItem[], index: number) {
+  const { name } = parsed[index];
+  const matches = parsed.flatMap((item, i) => item.name === name ? [i] : []);
+  const occurrence = matches.indexOf(index);
+  const ordinal = matches.length > 1 ? `${ordinals[occurrence] ?? occurrence + 1} 번째 ` : "";
+  return `${ordinal}'${name}'${topicParticle(name)}`;
 }
 
 async function split({ text, foods }: typeof State.State) {
@@ -74,7 +86,8 @@ async function split({ text, foods }: typeof State.State) {
 - input에는 해당 항목에 해당하는 원문 부분만 넣는다. 다른 항목이나 입력 줄 전체를 넣지 않는다.
 - 브랜드나 가게가 원문에 있으면 brand로 분리한다. 예: "한솥 치킨마요" → brand "한솥", name "치킨마요". 없으면 brand는 null이다.
 - 숫자 뒤에 g/ml가 붙으면(예: "밥200g") 그 값을 explicitGrams에 넣고 quantity는 1로 둔다. 직접 적은 중량이 없으면 explicitGrams는 null이다.
-- 이름 뒤 숫자(단위 없음)는 수량이다. "반"은 0.5, "조금"은 0.3, 숫자가 없으면 1.
+- 이름 뒤 숫자(단위 없음)는 수량이다. "두 개"처럼 한글로 적은 수량도 숫자로 변환한다.
+- "반"은 0.5, "조금"은 0.3, 수량이 없으면 1.
 - 사전의 음식 이름이나 별칭과 일치하면 사전의 name을 그대로 쓴다.
 - 음식이 아닌 내용은 무시한다.
 
@@ -210,13 +223,13 @@ function nextAmbiguous({ resolved, answeredIdx }: typeof State.State) {
 
 function afterResolution(state: typeof State.State) {
   if (nextAmbiguous(state) !== -1) return "askBrand";
-  return state.unresolvedIdx.length ? "webLookup" : "assemble";
+  return state.unresolvedIdx.length ? "webLookup" : afterQuantity(state);
 }
 
 async function findAnsweredFood(
   item: SplitItem,
   candidates: NonNullable<ResolvedItem["candidates"]>,
-  answer: ParseAnswer,
+  answer: Exclude<ParseAnswer, { type: "quantity" }>,
 ) {
   if (answer.type === "brand") {
     const rows = await sql`
@@ -259,9 +272,10 @@ async function askBrand(state: typeof State.State) {
   const answer = interrupt<ParseQuestion, ParseAnswer>({
     itemIndex,
     itemText: item.input,
-    prompt: `'${item.input || item.name}'는 어느 걸 드셨어요?`,
+    prompt: `${questionSubject(state.parsed, itemIndex)} 어느 걸 드셨어요?`,
     options,
   });
+  if (answer.type === "quantity") throw new Error("Expected a brand answer");
 
   const parsed = [...state.parsed];
   const resolved = [...state.resolved];
@@ -328,15 +342,47 @@ async function webLookup({ parsed, resolved, unresolvedIdx }: typeof State.State
   return { resolved: updated };
 }
 
-function assemble({ parsed, resolved }: typeof State.State) {
+function nextQuantity({ parsed, quantities }: typeof State.State) {
+  return parsed.findIndex((item, index) => quantities?.[index] === undefined && !hasExplicitQuantity(item.input));
+}
+
+function afterQuantity(state: typeof State.State) {
+  return nextQuantity(state) === -1 ? "assemble" : "askQuantity";
+}
+
+function askQuantity(state: typeof State.State) {
+  const itemIndex = nextQuantity(state);
+  const item = state.parsed[itemIndex];
+  const unit = normalizeUnit(state.resolved[itemIndex]?.unit ?? "") || "인분";
+  const options: ParseQuestion["options"] = [0.5, 1, 1.5, 2].map((value) => ({
+    label: value === 0.5 ? `반 ${unit}` : `${value}${unit}`,
+    answer: { type: "quantity", value },
+    isDefault: value === 1,
+  }));
+  options.push({ label: "직접 입력", answer: { type: "quantity" }, needsText: true, unit });
+  const answer = interrupt<ParseQuestion, ParseAnswer>({
+    itemIndex,
+    itemText: item.input,
+    prompt: `${questionSubject(state.parsed, itemIndex)} 몇 ${unit} 드셨어요?`,
+    options,
+  });
+  if (answer.type !== "quantity") throw new Error("Expected a quantity answer");
+  return { quantities: { ...state.quantities, [itemIndex]: answer.value } };
+}
+
+function assemble({ parsed, resolved, quantities }: typeof State.State) {
   const items = parsed.map((item, index): MealItem => {
     const food = resolved[index];
     if (!food) throw new Error(`Missing resolution for meal item ${index}`);
-    const grams = item.explicitGrams ?? item.quantity * food.gramsPerUnit;
+    const explicit = hasExplicitQuantity(item.input);
+    const quantity = quantities?.[index] ?? 1;
+    const grams = explicit
+      ? item.explicitGrams ?? item.quantity * food.gramsPerUnit
+      : quantity * food.gramsPerUnit;
     return {
       name: displayName(food),
-      quantity: Math.round((grams / food.gramsPerUnit) * 100) / 100,
-      unit: food.unit,
+      quantity: explicit ? Math.round((grams / food.gramsPerUnit) * 100) / 100 : quantity,
+      unit: explicit ? food.unit : normalizeUnit(food.unit) || "인분",
       grams: Math.round(grams * 10) / 10,
       per100g: food.per100g,
       source: food.source,
@@ -354,12 +400,14 @@ const graph = new StateGraph(State)
   .addNode("resolve", resolve)
   .addNode("askBrand", askBrand)
   .addNode("webLookup", webLookup)
+  .addNode("askQuantity", askQuantity)
   .addNode("assemble", assemble)
   .addEdge(START, "split")
   .addEdge("split", "resolve")
-  .addConditionalEdges("resolve", afterResolution, ["askBrand", "webLookup", "assemble"])
-  .addConditionalEdges("askBrand", afterResolution, ["askBrand", "webLookup", "assemble"])
-  .addEdge("webLookup", "assemble")
+  .addConditionalEdges("resolve", afterResolution, ["askBrand", "webLookup", "askQuantity", "assemble"])
+  .addConditionalEdges("askBrand", afterResolution, ["askBrand", "webLookup", "askQuantity", "assemble"])
+  .addConditionalEdges("webLookup", afterQuantity, ["askQuantity", "assemble"])
+  .addConditionalEdges("askQuantity", afterQuantity, ["askQuantity", "assemble"])
   .addEdge("assemble", END)
   .compile({ checkpointer });
 

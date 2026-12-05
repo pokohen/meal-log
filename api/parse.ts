@@ -3,7 +3,7 @@ import { requireAuth } from "./_lib/auth.js";
 import { listFoods } from "./_lib/foods.js";
 import { startParse } from "./_lib/graph.js";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const Body = z.object({ text: z.string().trim().min(1).max(500) });
 

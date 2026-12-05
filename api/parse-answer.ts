@@ -1,16 +1,13 @@
 import { z } from "zod";
 import { requireAuth } from "./_lib/auth.js";
 import { answerParse } from "./_lib/graph.js";
+import { ParseAnswerSchema } from "./_lib/schemas.js";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const Body = z.object({
   threadId: z.uuid(),
-  answer: z.discriminatedUnion("type", [
-    z.object({ type: z.literal("candidate"), id: z.number().int().positive() }),
-    z.object({ type: z.literal("generic") }),
-    z.object({ type: z.literal("brand"), brand: z.string().trim().min(1).max(40) }),
-  ]),
+  answer: ParseAnswerSchema,
 });
 
 export async function POST(req: Request) {

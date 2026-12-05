@@ -24,9 +24,9 @@ export function QuestionThread({ turns, onAnswer, onCancel }: Props) {
   return (
     <Thread>
       <Cancel type="button" onClick={onCancel}>취소</Cancel>
-      <Log ref={log} role="log" aria-live="polite" aria-label="브랜드 확인">
-        {turns.map(({ question, reply }) => (
-          <Turn key={question.itemIndex}>
+      <Log ref={log} role="log" aria-live="polite" aria-label="음식 확인">
+        {turns.map(({ question, reply }, index) => (
+          <Turn key={index}>
             <Bubble>
               {question.prompt}
               {reply === undefined && <Choices options={question.options} onAnswer={onAnswer} />}
@@ -43,6 +43,7 @@ export function QuestionThread({ turns, onAnswer, onCancel }: Props) {
 function Choices({ options, onAnswer }: { options: ParseQuestion["options"]; onAnswer: AnswerHandler }) {
   const [custom, setCustom] = useState(false);
   const [text, setText] = useState("");
+  const [error, setError] = useState("");
   const field = useRef<HTMLInputElement>(null);
   const brand = text.trim();
 
@@ -50,42 +51,67 @@ function Choices({ options, onAnswer }: { options: ParseQuestion["options"]; onA
     if (custom) field.current?.focus();
   }, [custom]);
 
-  function submitBrand() {
+  function submit(unit?: string) {
+    if (unit !== undefined) {
+      const value = Number(text);
+      if (!Number.isFinite(value) || value < 0.5 || value > 20) {
+        setError("0.5부터 20까지 입력해 주세요.");
+        return;
+      }
+      onAnswer({ type: "quantity", value }, `${value}${unit}`);
+      return;
+    }
     if (brand) onAnswer({ type: "brand", brand }, brand);
   }
 
   return (
     <Options>
-      {options.map((option) => (
-        <Option key={option.answer.type === "candidate" ? option.answer.id : option.answer.type}>
-          {option.needsText && custom ? (
-            <BrandEntry>
-              <BrandField
-                ref={field}
-                aria-label="브랜드 이름"
-                placeholder="브랜드 이름"
-                maxLength={40}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-                  e.preventDefault();
-                  submitBrand();
-                }}
-              />
-              <BrandButton type="button" onClick={submitBrand} disabled={!brand}>확인</BrandButton>
-            </BrandEntry>
-          ) : (
-            <OptionChip
-              type="button"
-              $active={false}
-              onClick={() => option.needsText ? setCustom(true) : onAnswer(option.answer, option.label)}
-            >
-              {option.label}
-            </OptionChip>
-          )}
-        </Option>
-      ))}
+      {options.map((option, index) => {
+        const unit = "unit" in option ? option.unit : undefined;
+        const numeric = unit !== undefined;
+        return (
+          <Option key={index}>
+            {option.needsText && custom ? (
+              <>
+                <CustomEntry>
+                  <CustomField
+                    ref={field}
+                    aria-label={numeric ? "수량" : "브랜드 이름"}
+                    aria-invalid={error ? true : undefined}
+                    placeholder={numeric ? unit : "브랜드 이름"}
+                    type={numeric ? "number" : "text"}
+                    inputMode={numeric ? "decimal" : undefined}
+                    step={numeric ? 0.5 : undefined}
+                    min={numeric ? 0.5 : undefined}
+                    max={numeric ? 20 : undefined}
+                    maxLength={numeric ? undefined : 40}
+                    value={text}
+                    onChange={(e) => {
+                      setText(e.target.value);
+                      setError("");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                      e.preventDefault();
+                      submit(unit);
+                    }}
+                  />
+                  <CustomButton type="button" onClick={() => submit(unit)} disabled={!numeric && !brand}>확인</CustomButton>
+                </CustomEntry>
+                {error && <InputError role="alert">{error}</InputError>}
+              </>
+            ) : (
+              <OptionChip
+                type="button"
+                $active={!option.needsText && option.isDefault === true}
+                onClick={() => option.needsText ? setCustom(true) : onAnswer(option.answer, option.label)}
+              >
+                {option.label}
+              </OptionChip>
+            )}
+          </Option>
+        );
+      })}
     </Options>
   );
 }
@@ -150,7 +176,8 @@ const OptionChip = styled(Chip)`
   max-width: 100%;
   height: auto;
   min-height: 34px;
-  border: 1px solid ${color.grey300};
+  border: 1px solid ${(p) => (p.$active ? color.blue600 : color.grey300)};
+  background: ${(p) => (p.$active ? color.blue600 : color.grey100)};
   text-align: left;
 
   &:active {
@@ -159,21 +186,30 @@ const OptionChip = styled(Chip)`
   }
 `;
 
-const BrandEntry = styled.div`
+const CustomEntry = styled.div`
   display: flex;
   gap: 6px;
 `;
 
-const BrandField = styled(TextField)`
+const CustomField = styled(TextField)`
   height: 34px;
   max-width: 160px;
   padding: 0 8px;
   background: ${color.white};
   font-size: 14px;
+
+  &[type="number"] {
+    width: 84px;
+  }
 `;
 
-const BrandButton = styled(Button)`
+const CustomButton = styled(Button)`
   height: 34px;
   padding: 0 10px;
   font-size: 14px;
+`;
+
+const InputError = styled.div`
+  margin-top: 4px;
+  font-size: 13px;
 `;

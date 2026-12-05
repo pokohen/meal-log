@@ -3,6 +3,13 @@ import { MEAL_TYPES } from "../../src/lib/types.js";
 
 export const DateSchema = z.iso.date().refine((day) => !day.startsWith("0000-"));
 
+export const ParseAnswerSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("candidate"), id: z.number().int().positive() }),
+  z.object({ type: z.literal("generic") }),
+  z.object({ type: z.literal("brand"), brand: z.string().trim().min(1).max(40) }),
+  z.object({ type: z.literal("quantity"), value: z.number().positive().max(20) }),
+]);
+
 export const NutrientsSchema = z.object({
   kcal: z.number().describe("열량 kcal"),
   carbs: z.number().describe("탄수화물 g"),

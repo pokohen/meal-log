@@ -5,7 +5,7 @@ import { sql } from "./_lib/db.js";
 import { recommendExercise } from "./_lib/exercise.js";
 import { DateSchema } from "./_lib/schemas.js";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 const RequestSchema = z.object({ date: DateSchema });
 
 export async function POST(req: Request) {
