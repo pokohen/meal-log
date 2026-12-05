@@ -1,0 +1,39 @@
+-- 내 음식 사전: 기본 단위와 100g당 영양성분
+create table if not exists foods (
+  id serial primary key,
+  name text not null unique,
+  aliases text[] not null default '{}',
+  unit text not null,
+  grams_per_unit numeric not null,
+  kcal numeric not null,
+  carbs numeric not null,
+  protein numeric not null,
+  fat numeric not null,
+  sodium numeric not null default 0,
+  created_at timestamptz not null default now()
+);
+
+-- 식사 기록
+create table if not exists meals (
+  id serial primary key,
+  eaten_on date not null,
+  meal_type text not null,
+  raw_input text not null,
+  items jsonb not null,
+  kcal numeric not null,
+  carbs numeric not null,
+  protein numeric not null,
+  fat numeric not null,
+  sodium numeric not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists meals_eaten_on_idx on meals (eaten_on);
+
+-- 시작용 사전 (100g당 근사값, 앱에서 덮어쓸 수 있음)
+insert into foods (name, aliases, unit, grams_per_unit, kcal, carbs, protein, fat, sodium) values
+  ('간장', '{진간장,양조간장}', '큰술', 16, 53, 4.9, 8.1, 0.6, 5500),
+  ('특란', '{계란,달걀}', '개', 55, 143, 0.7, 12.6, 9.5, 142),
+  ('버터', '{가염버터}', '조각(10g)', 10, 717, 0.1, 0.9, 81, 643),
+  ('밥', '{쌀밥,흰밥,공기밥}', '공기', 210, 130, 28.2, 2.7, 0.3, 1)
+on conflict (name) do nothing;
