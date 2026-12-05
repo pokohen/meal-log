@@ -6,7 +6,7 @@ import type { Food, MealItem, Nutrients, ParseAnswer, ParseQuestion, ParseResult
 import { buildFallbackSplitItem, mentionsBrand, recoverBrand } from "./brand.js";
 import { lookupFoodOnWeb } from "./claude.js";
 import { sql } from "./db.js";
-import { hasExplicitQuantity, topicParticle } from "./quantity.js";
+import { hasExplicitQuantity, inputAmount, sameUnit, topicParticle } from "./quantity.js";
 import { NutrientsSchema } from "./schemas.js";
 
 const MODEL = process.env.PARSE_MODEL || "openai/gpt-oss-120b";
@@ -364,8 +364,16 @@ async function webLookup({ parsed, resolved, unresolvedIdx }: typeof State.State
   return { resolved: updated };
 }
 
-function nextQuantity({ parsed, quantities }: typeof State.State) {
-  return parsed.findIndex((item, index) => quantities?.[index] === undefined && !hasExplicitQuantity(item.input));
+function mismatchedAmount(item: SplitItem, unit: string): string | null {
+  if (item.explicitGrams !== null || !unit) return null;
+  const amount = inputAmount(item.input);
+  return amount && !sameUnit(amount.unit, unit) ? amount.text : null;
+}
+
+function nextQuantity({ parsed, resolved, quantities }: typeof State.State) {
+  return parsed.findIndex((item, index) => quantities?.[index] === undefined && (
+    !hasExplicitQuantity(item.input) || mismatchedAmount(item, normalizeUnit(resolved[index]?.unit ?? "")) !== null
+  ));
 }
 
 function afterQuantity(state: typeof State.State) {
@@ -375,7 +383,10 @@ function afterQuantity(state: typeof State.State) {
 function askQuantity(state: typeof State.State, config: LangGraphRunnableConfig) {
   const itemIndex = nextQuantity(state);
   const item = state.parsed[itemIndex];
-  const unit = normalizeUnit(state.resolved[itemIndex]?.unit ?? "") || "인분";
+  const resolvedUnit = normalizeUnit(state.resolved[itemIndex]?.unit ?? "");
+  const unit = resolvedUnit || "인분";
+  const typedAmount = mismatchedAmount(item, resolvedUnit);
+  const prompt = `${questionSubject(state.parsed, itemIndex)} 몇 ${unit} 드셨어요?`;
   const options: ParseQuestion["options"] = [0.5, 1, 1.5, 2].map((value) => ({
     label: value === 0.5 ? `반 ${unit}` : `${value}${unit}`,
     answer: { type: "quantity", value },
@@ -386,7 +397,9 @@ function askQuantity(state: typeof State.State, config: LangGraphRunnableConfig)
   const answer = interrupt<ParseQuestion, ParseAnswer>({
     itemIndex,
     itemText: item.input,
-    prompt: `${questionSubject(state.parsed, itemIndex)} 몇 ${unit} 드셨어요?`,
+    prompt: typedAmount === null
+      ? prompt
+      : `${prompt} 입력하신 '${typedAmount}'은(는) ${unit} 단위로 계산할 수 없어서 여쭤봐요.`,
     options,
   });
   if (answer.type !== "quantity") throw new Error("Expected a quantity answer");
@@ -398,7 +411,8 @@ function assemble({ parsed, resolved, quantities }: typeof State.State, config: 
   const items = parsed.map((item, index): MealItem => {
     const food = resolved[index];
     if (!food) throw new Error(`Missing resolution for meal item ${index}`);
-    const explicit = hasExplicitQuantity(item.input);
+    const resolvedUnit = normalizeUnit(food.unit);
+    const explicit = hasExplicitQuantity(item.input) && mismatchedAmount(item, resolvedUnit) === null;
     const quantity = quantities?.[index] ?? 1;
     const grams = explicit
       ? item.explicitGrams ?? item.quantity * food.gramsPerUnit
@@ -406,7 +420,7 @@ function assemble({ parsed, resolved, quantities }: typeof State.State, config: 
     return {
       name: displayName(food),
       quantity: explicit ? Math.round((grams / food.gramsPerUnit) * 100) / 100 : quantity,
-      unit: explicit ? food.unit : normalizeUnit(food.unit) || "인분",
+      unit: explicit ? food.unit : resolvedUnit || "인분",
       grams: Math.round(grams * 10) / 10,
       per100g: food.per100g,
       source: food.source,
