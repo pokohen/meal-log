@@ -87,7 +87,7 @@ export function FlowPage() {
               <li><strong>split</strong> · AI Gateway의 gpt-oss-120b가 입력을 분리하고 zod 스키마에 맞춰 출력해요.</li>
               <li><strong>resolve</strong> · 내 사전 이름·별칭, 글자 유사도와 브랜드, 임베딩 의미 검색 순으로 확인해요. 임베딩 생성에 실패하면 의미 검색을 건너뛰어요.</li>
               <li><strong>askBrand</strong> · 사용자 답변으로 재개하고 애매한 항목이 더 있으면 다시 질문해요.</li>
-              <li><strong>webLookup</strong> · Claude의 100g당 조회 결과를 캐시해요. Claude 호출이 실패하면 gpt-oss로 추정해요.</li>
+              <li><strong>lookupOne → joinLookups</strong> · 찾지 못한 음식마다 <code>Send</code>로 병렬 웹 검색을 보내요. Claude의 100g당 조회 결과를 캐시하고, 호출이 실패하면 gpt-oss로 추정해요. 리듀서(reducer)가 결과를 입력 순번별로 합치면 <code>joinLookups</code>가 해당 음식의 검색 결과를 채워요.</li>
               <li><strong>askQuantity</strong> · 음식의 단위를 확인한 뒤, 수량을 적지 않은 항목을 입력 순서대로 물어봐요.</li>
               <li><strong>assemble</strong> · 수량과 1회 제공량으로 중량을 구한 뒤, 100g당 영양성분을 적용해요.</li>
             </Legend>

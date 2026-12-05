@@ -1,4 +1,4 @@
-import { Annotation, Command, END, interrupt, START, StateGraph, type LangGraphRunnableConfig } from "@langchain/langgraph";
+import { Annotation, Command, END, interrupt, Send, START, StateGraph, type LangGraphRunnableConfig } from "@langchain/langgraph";
 import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 import { embed, generateText, Output } from "ai";
 import { z } from "zod";
@@ -54,6 +54,10 @@ const State = Annotation.Root({
   foods: Annotation<Food[]>(),
   parsed: Annotation<SplitItem[]>(),
   resolved: Annotation<(ResolvedItem | null)[]>(),
+  lookups: Annotation<Record<number, ResolvedItem>>({
+    reducer: (a, b) => ({ ...a, ...b }),
+    default: () => ({}),
+  }),
   unresolvedIdx: Annotation<number[]>(),
   answeredIdx: Annotation<number[]>(),
   quantities: Annotation<Partial<Record<number, number>>>(),
@@ -243,7 +247,10 @@ function nextAmbiguous({ resolved, answeredIdx }: typeof State.State) {
 
 function afterResolution(state: typeof State.State) {
   if (nextAmbiguous(state) !== -1) return "askBrand";
-  return state.unresolvedIdx.length ? "webLookup" : afterQuantity(state);
+  if (state.unresolvedIdx.length) {
+    return state.unresolvedIdx.map((index) => new Send("lookupOne", { index, item: state.parsed[index] }));
+  }
+  return afterQuantity(state);
 }
 
 async function findAnsweredFood(
@@ -353,14 +360,17 @@ async function lookupItem(item: SplitItem): Promise<ResolvedItem> {
   return { name, brand, unit, gramsPerUnit, per100g, source, sourceUrl: sourceUrl ?? undefined };
 }
 
-async function webLookup({ parsed, resolved, unresolvedIdx }: typeof State.State, config: LangGraphRunnableConfig) {
-  const matches = await Promise.all(unresolvedIdx.map(async (index) => {
-    const item = parsed[index];
-    writeProgress(config, { step: "webLookup", label: `'${item.name}' 웹에서 찾는 중`, item: item.name });
-    return { index, food: await lookupItem(item) };
-  }));
+async function lookupOne({ index, item }: { index: number; item: SplitItem }, config: LangGraphRunnableConfig) {
+  const { name } = item;
+  writeProgress(config, { step: "webLookup", label: `'${name}' 웹에서 찾는 중`, item: name });
+  const food = await lookupItem(item);
+  writeProgress(config, { step: "webLookupDone", label: `'${name}' 찾음`, item: name });
+  return { lookups: { [index]: food } };
+}
+
+function joinLookups({ resolved, lookups, unresolvedIdx }: typeof State.State) {
   const updated = [...resolved];
-  for (const { index, food } of matches) updated[index] = food;
+  for (const index of unresolvedIdx) updated[index] = lookups[index];
   return { resolved: updated };
 }
 
@@ -437,14 +447,16 @@ const graph = new StateGraph(State)
   .addNode("split", split)
   .addNode("resolve", resolve)
   .addNode("askBrand", askBrand)
-  .addNode("webLookup", webLookup)
+  .addNode("lookupOne", lookupOne, { retryPolicy: { maxAttempts: 2 } })
+  .addNode("joinLookups", joinLookups)
   .addNode("askQuantity", askQuantity)
   .addNode("assemble", assemble)
   .addEdge(START, "split")
   .addEdge("split", "resolve")
-  .addConditionalEdges("resolve", afterResolution, ["askBrand", "webLookup", "askQuantity", "assemble"])
-  .addConditionalEdges("askBrand", afterResolution, ["askBrand", "webLookup", "askQuantity", "assemble"])
-  .addConditionalEdges("webLookup", afterQuantity, ["askQuantity", "assemble"])
+  .addConditionalEdges("resolve", afterResolution, ["askBrand", "lookupOne", "askQuantity", "assemble"])
+  .addConditionalEdges("askBrand", afterResolution, ["askBrand", "lookupOne", "askQuantity", "assemble"])
+  .addEdge("lookupOne", "joinLookups")
+  .addConditionalEdges("joinLookups", afterQuantity, ["askQuantity", "assemble"])
   .addConditionalEdges("askQuantity", afterQuantity, ["askQuantity", "assemble"])
   .addEdge("assemble", END)
   .compile({ checkpointer });

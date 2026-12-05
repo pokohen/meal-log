@@ -47,7 +47,7 @@ export type ParseResult =
   | { status: "question"; threadId: string; question: ParseQuestion };
 
 export type StreamEvent =
-  | { type: "progress"; step: "split" | "resolve" | "webLookup" | "question" | "assemble"; label: string; item?: string }
+  | { type: "progress"; step: "split" | "resolve" | "webLookup" | "webLookupDone" | "question" | "assemble"; label: string; item?: string }
   | { type: "node"; node: string };
 
 export type StreamMessage<T> =

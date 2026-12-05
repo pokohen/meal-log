@@ -93,8 +93,8 @@ export function GraphDiagram() {
       <NodeBox x={22} y={416} width={246} title="askBrand · 브랜드 질문"
         detail="실행을 멈추고 사용자 답으로 재개"
         chip="interrupt() → Command({ resume })" />
-      <NodeBox x={527} y={416} width={256} title="webLookup · 웹 검색"
-        detail="100g당 구조화 출력 → food_items 저장"
+      <NodeBox x={527} y={416} width={256} title="웹 검색 · 음식마다 Send"
+        detail="병렬 조회 → 리듀서(reducer)로 결과 합치기"
         chip="Claude Opus 5.5 · web_search" />
       <NodeBox x={527} y={570} width={256} title="gpt-oss 추정" />
       <NodeBox x={225} y={654} width={350} title="assemble · 계산"

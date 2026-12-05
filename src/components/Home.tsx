@@ -22,7 +22,7 @@ type MealType = (typeof MEAL_TYPES)[number];
 const STEP_NAMES = new Map([
   ["split", "음식 나누기"],
   ["resolve", "검색"],
-  ["webLookup", "웹 검색"],
+  ["joinLookups", "웹 검색"],
 ]);
 const EMPTY_MEALS: Meal[] = [];
 const PANEL_WIDTH = 320;
@@ -124,7 +124,12 @@ export function Home() {
 
   function onParseEvent(event: StreamEvent) {
     if (event.type === "progress") {
-      setProgress(event.label);
+      if (event.step === "webLookupDone") {
+        setCompleted((steps) => [...steps, event.label]);
+        setProgress((label) => label === `'${event.item}' 웹에서 찾는 중` ? "웹 검색 중" : label);
+      } else {
+        setProgress(event.label);
+      }
     } else {
       const step = STEP_NAMES.get(event.node);
       if (step) setCompleted((steps) => steps.includes(step) ? steps : [...steps, step]);
