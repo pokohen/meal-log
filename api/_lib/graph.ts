@@ -1,7 +1,8 @@
-import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
+import { Annotation, Command, END, interrupt, START, StateGraph } from "@langchain/langgraph";
+import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 import { embed, generateText, Output } from "ai";
 import { z } from "zod";
-import type { Food, MealItem, Nutrients } from "../../src/lib/types.js";
+import type { Food, MealItem, Nutrients, ParseAnswer, ParseQuestion, ParseResult } from "../../src/lib/types.js";
 import { lookupFoodOnWeb } from "./claude.js";
 import { sql } from "./db.js";
 import { NutrientsSchema } from "./schemas.js";
@@ -52,6 +53,7 @@ const State = Annotation.Root({
   parsed: Annotation<SplitItem[]>(),
   resolved: Annotation<(ResolvedItem | null)[]>(),
   unresolvedIdx: Annotation<number[]>(),
+  answeredIdx: Annotation<number[]>(),
   items: Annotation<MealItem[]>(),
 });
 
@@ -187,7 +189,79 @@ async function resolve({ parsed, foods }: typeof State.State) {
     resolved.push(match);
     if (!match) unresolvedIdx.push(index);
   }
-  return { resolved, unresolvedIdx };
+  return { resolved, unresolvedIdx, answeredIdx: [] };
+}
+
+function nextAmbiguous({ resolved, answeredIdx }: typeof State.State) {
+  return resolved.findIndex((food, index) => food?.candidates?.length && !answeredIdx.includes(index));
+}
+
+function afterResolution(state: typeof State.State) {
+  if (nextAmbiguous(state) !== -1) return "askBrand";
+  return state.unresolvedIdx.length ? "webLookup" : "assemble";
+}
+
+async function findAnsweredFood(
+  item: SplitItem,
+  candidates: NonNullable<ResolvedItem["candidates"]>,
+  answer: ParseAnswer,
+) {
+  if (answer.type === "brand") {
+    const rows = await sql`
+      select * from food_items
+      where lower(name) = lower(${item.name}) and lower(brand) = lower(${item.brand})
+    ` as FoodRow[];
+    return rows[0];
+  }
+
+  const candidate = candidates.find(({ id, brand }) =>
+    answer.type === "candidate" ? id === answer.id : brand === null,
+  );
+  if (!candidate) {
+    if (answer.type === "candidate") throw new Error("Invalid food candidate");
+    return undefined;
+  }
+  const rows = await sql`select * from food_items where id = ${candidate.id}` as FoodRow[];
+  if (!rows[0] && answer.type === "candidate") throw new Error("Food candidate is missing");
+  return rows[0];
+}
+
+async function askBrand(state: typeof State.State) {
+  const itemIndex = nextAmbiguous(state);
+  const item = state.parsed[itemIndex];
+  const candidates = state.resolved[itemIndex]?.candidates;
+  if (!candidates) throw new Error("Missing brand candidates");
+
+  const options: ParseQuestion["options"] = [];
+  const brands = new Set<string>();
+  for (const { id, brand } of candidates) {
+    const key = brand?.trim().toLowerCase();
+    if (!brand || !key || brands.has(key)) continue;
+    brands.add(key);
+    options.push({ label: brand, answer: { type: "candidate", id } });
+  }
+  options.push(
+    { label: "일반·직접 만든 것", answer: { type: "generic" } },
+    { label: "기타", answer: { type: "brand" }, needsText: true },
+  );
+  const answer = interrupt<ParseQuestion, ParseAnswer>({
+    itemIndex,
+    itemText: item.input,
+    prompt: `'${item.input || item.name}'는 어느 걸 드셨어요?`,
+    options,
+  });
+
+  const parsed = [...state.parsed];
+  const resolved = [...state.resolved];
+  parsed[itemIndex] = { ...item, brand: answer.type === "brand" ? answer.brand.trim() : null };
+  const row = await findAnsweredFood(parsed[itemIndex], candidates, answer);
+  resolved[itemIndex] = row ? fromRow(row) : null;
+  return {
+    parsed,
+    resolved,
+    answeredIdx: [...state.answeredIdx, itemIndex],
+    unresolvedIdx: row ? state.unresolvedIdx : [...state.unresolvedIdx, itemIndex],
+  };
 }
 
 async function lookupItem(item: SplitItem): Promise<ResolvedItem> {
@@ -203,7 +277,8 @@ async function lookupItem(item: SplitItem): Promise<ResolvedItem> {
     return { ...output, unit: normalizeUnit(output.unit), name: item.name, brand: item.brand, source: "ai" };
   }
 
-  const { name, brand, gramsPerUnit, per100g, sourceUrl, isEstimate } = lookup;
+  const { name, gramsPerUnit, per100g, sourceUrl, isEstimate } = lookup;
+  const brand = item.brand === null ? null : lookup.brand;
   const unit = normalizeUnit(lookup.unit);
   const source = sourceUrl ? "web" : "ai";
   const vector = await foodEmbedding(name, brand);
@@ -260,22 +335,36 @@ function assemble({ parsed, resolved }: typeof State.State) {
   return { items };
 }
 
+const checkpointer = PostgresSaver.fromConnString(process.env.DATABASE_URL!);
+
 const graph = new StateGraph(State)
   .addNode("split", split)
   .addNode("resolve", resolve)
+  .addNode("askBrand", askBrand)
   .addNode("webLookup", webLookup)
   .addNode("assemble", assemble)
   .addEdge(START, "split")
   .addEdge("split", "resolve")
-  .addConditionalEdges("resolve", ({ unresolvedIdx }) => unresolvedIdx.length ? "webLookup" : "assemble", [
-    "webLookup",
-    "assemble",
-  ])
+  .addConditionalEdges("resolve", afterResolution, ["askBrand", "webLookup", "assemble"])
+  .addConditionalEdges("askBrand", afterResolution, ["askBrand", "webLookup", "assemble"])
   .addEdge("webLookup", "assemble")
   .addEdge("assemble", END)
-  .compile();
+  .compile({ checkpointer });
 
-export async function parseMeal(text: string, foods: Food[]): Promise<{ items: MealItem[] }> {
-  const { items } = await graph.invoke({ text, foods });
-  return { items };
+async function invokeParse(threadId: string, input: Parameters<typeof graph.invoke>[0]): Promise<ParseResult> {
+  const result: Awaited<ReturnType<typeof graph.invoke>> & {
+    __interrupt__?: { value: ParseQuestion }[];
+  } = await graph.invoke(input, { configurable: { thread_id: threadId } });
+  const pending = result.__interrupt__?.[0];
+  if (pending) return { status: "question", threadId, question: pending.value };
+  if (!result.items) throw new Error("Missing parse result");
+  return { status: "done", items: result.items };
+}
+
+export function startParse(text: string, foods: Food[]) {
+  return invokeParse(crypto.randomUUID(), { text, foods });
+}
+
+export function answerParse(threadId: string, answer: ParseAnswer) {
+  return invokeParse(threadId, new Command({ resume: answer }));
 }

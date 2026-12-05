@@ -21,9 +21,12 @@ export async function lookupFoodOnWeb(name: string, brand: string | null) {
   try {
     const client = new Anthropic();
     const food = [brand, name].filter(Boolean).join(" ");
+    const searchPrompt = brand === null
+      ? `한국의 일반·직접 만든 음식 "${food}"의 영양성분을 식품의약품안전처 식품영양성분DB 또는 일반 레시피 기준으로 찾아라. 특정 브랜드 제품은 제외한다.`
+      : `한국 제품 또는 메뉴 "${food}"의 공식 영양성분을 찾아라. 브랜드 공식 사이트 또는 식품의약품안전처 식품영양성분DB를 우선한다.`;
     const messages: Anthropic.Beta.BetaMessageParam[] = [{
       role: "user",
-      content: `한국 제품 또는 메뉴 "${food}"의 공식 영양성분을 찾아라. 브랜드 공식 사이트 또는 식품의약품안전처 식품영양성분DB를 우선한다.
+      content: `${searchPrompt}
 1회 제공량(g), 1회 제공량당 열량(kcal), 탄수화물(g), 단백질(g), 지방(g), 나트륨(mg), 출처 URL을 알려라.
 공식 자료가 없으면 없다고 밝히고 추정값임을 명확히 표시하라.`,
     }];

@@ -25,6 +25,25 @@ export type Food = {
   per100g: Nutrients;
 };
 
+export type ParseAnswer =
+  | { type: "candidate"; id: number }
+  | { type: "generic" }
+  | { type: "brand"; brand: string };
+
+export type ParseQuestion = {
+  itemIndex: number;
+  itemText: string;
+  prompt: string;
+  options: (
+    | { label: string; answer: Exclude<ParseAnswer, { type: "brand" }>; needsText?: false }
+    | { label: string; answer: { type: "brand" }; needsText: true }
+  )[];
+};
+
+export type ParseResult =
+  | { status: "done"; items: MealItem[] }
+  | { status: "question"; threadId: string; question: ParseQuestion };
+
 export type Meal = {
   id: number;
   meal_type: string;

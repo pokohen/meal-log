@@ -105,3 +105,17 @@ export function Dots() {
     </span>
   );
 }
+
+export const Chip = styled.button<{ $active: boolean }>`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background 0.15s, color 0.15s;
+  background: ${(p) => (p.$active ? color.grey800 : color.grey100)};
+  color: ${(p) => (p.$active ? color.white : color.grey600)};
+`;

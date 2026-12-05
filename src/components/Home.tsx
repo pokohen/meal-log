@@ -3,7 +3,7 @@ import styled from "@emotion/styled";
 import { api } from "../lib/api";
 import { dateSubtitle, dateTitle, monthKey, shiftKey, todayKey } from "../lib/date";
 import { sumNutrients } from "../lib/nutrition";
-import { MEAL_EMOJI, MEAL_TYPES, type Meal, type MealItem } from "../lib/types";
+import { MEAL_EMOJI, MEAL_TYPES, type Meal, type MealItem, type ParseAnswer, type ParseResult } from "../lib/types";
 import { useIsDesktop } from "../lib/useIsDesktop";
 import { color, DESKTOP_MIN, MAX_WIDTH, radius } from "../styles/theme";
 import { CalendarSheet } from "./CalendarSheet";
@@ -11,7 +11,8 @@ import { CalendarView } from "./CalendarView";
 import { ConfirmSheet } from "./ConfirmSheet";
 import { MealList } from "./MealList";
 import { SummaryCard } from "./SummaryCard";
-import { Button, Dots, TextField } from "./ui";
+import { QuestionThread, type QuestionTurn } from "./QuestionThread";
+import { Button, Chip, Dots, TextField } from "./ui";
 
 type MealType = (typeof MEAL_TYPES)[number];
 const EMPTY_MEALS: Meal[] = [];
@@ -38,6 +39,12 @@ export function Home() {
   const [text, setText] = useState("");
   const [draft, setDraft] = useState<{ raw: string; items: MealItem[] } | null>(null);
   const [busy, setBusy] = useState<"parse" | "save" | null>(null);
+  const [thread, setThread] = useState<{
+    id: string;
+    raw: string;
+    turns: QuestionTurn[];
+  } | null>(null);
+  const pendingAnswer = useRef<symbol | null>(null);
   const [toast, setToast] = useState("");
   const [savedFoods, setSavedFoods] = useState<Set<string>>(new Set());
   const isDesktop = useIsDesktop();
@@ -105,20 +112,55 @@ export function Home() {
   async function analyze(e: React.FormEvent) {
     e.preventDefault();
     const raw = text.trim();
-    if (!raw || busy) return;
+    if (!raw || busy || thread) return;
     setBusy("parse");
     try {
-      const { items } = await api<{ items: MealItem[] }>("/api/parse", { body: { text: raw } });
-      if (items.length === 0) showToast("음식을 찾지 못했어요. 다르게 적어 볼까요?");
-      else {
-        setDraft({ raw, items });
-        setSavedFoods(new Set());
-      }
+      const result = await api<ParseResult>("/api/parse", { body: { text: raw } });
+      handleParseResult(result, raw, []);
     } catch (err) {
       showToast((err as Error).message);
     } finally {
       setBusy(null);
     }
+  }
+
+  function handleParseResult(result: ParseResult, raw: string, turns: QuestionTurn[]) {
+    if (result.status === "question") {
+      setThread({ id: result.threadId, raw, turns: [...turns, { question: result.question }] });
+      return;
+    }
+    setThread(null);
+    if (result.items.length === 0) {
+      showToast("음식을 찾지 못했어요. 다르게 적어 볼까요?");
+    } else {
+      setDraft({ raw, items: result.items });
+      setSavedFoods(new Set());
+    }
+  }
+
+  async function answerQuestion(answer: ParseAnswer, label: string) {
+    if (!thread || pendingAnswer.current) return;
+    const request = Symbol();
+    pendingAnswer.current = request;
+    const turns = thread.turns.map((turn, index) =>
+      index === thread.turns.length - 1 ? { ...turn, reply: label } : turn,
+    );
+    setThread({ ...thread, turns });
+    try {
+      const result = await api<ParseResult>("/api/parse-answer", { body: { threadId: thread.id, answer } });
+      if (pendingAnswer.current === request) handleParseResult(result, thread.raw, turns);
+    } catch (err) {
+      if (pendingAnswer.current !== request) return;
+      setThread(thread);
+      showToast((err as Error).message);
+    } finally {
+      if (pendingAnswer.current === request) pendingAnswer.current = null;
+    }
+  }
+
+  function cancelThread() {
+    pendingAnswer.current = null;
+    setThread(null);
   }
 
   const patchItem = (i: number, fn: (it: MealItem) => MealItem) =>
@@ -221,12 +263,13 @@ export function Home() {
           onChange={(e) => setText(e.target.value)}
           placeholder="간장1 특란5 버터1 밥1"
           enterKeyHint="send"
-          disabled={busy === "parse"}
+          disabled={busy === "parse" || thread !== null}
         />
-        <Button type="submit" $size="md" disabled={busy !== null || !text.trim()} style={{ width: 76 }}>
+        <Button type="submit" $size="md" disabled={busy !== null || thread !== null || !text.trim()} style={{ width: 76 }}>
           {busy === "parse" ? <Dots /> : "분석"}
         </Button>
       </InputRow>
+      {thread && <QuestionThread turns={thread.turns} onAnswer={answerQuestion} onCancel={cancelThread} />}
     </Composer>
   );
 
@@ -435,20 +478,6 @@ const Chips = styled.div`
   display: flex;
   gap: 6px;
   margin-bottom: 10px;
-`;
-
-const Chip = styled.button<{ $active: boolean }>`
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 34px;
-  padding: 0 12px;
-  border-radius: 999px;
-  font-size: 14px;
-  font-weight: 600;
-  transition: background 0.15s, color 0.15s;
-  background: ${(p) => (p.$active ? color.grey800 : color.grey100)};
-  color: ${(p) => (p.$active ? color.white : color.grey600)};
 `;
 
 const InputRow = styled.div`
