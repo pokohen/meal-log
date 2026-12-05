@@ -1,5 +1,6 @@
 import { requireAuth } from "./_lib/auth.js";
 import { sql } from "./_lib/db.js";
+import { upsertFood } from "./_lib/foods.js";
 import { itemNutrients, sumNutrients } from "../src/lib/nutrition.js";
 import type { Meal } from "../src/lib/types.js";
 import { SaveMealSchema } from "./_lib/schemas.js";
@@ -59,6 +60,21 @@ export async function POST(req: Request) {
             ${t.kcal}, ${t.carbs}, ${t.protein}, ${t.fat}, ${t.sodium})
     returning id
   `;
+
+  for (const item of items) {
+    if (item.source === "dict" || item.quantity <= 0) continue;
+    try {
+      await upsertFood({
+        name: item.name,
+        unit: item.unit,
+        gramsPerUnit: Math.round((item.grams / item.quantity) * 10) / 10,
+        per100g: item.per100g,
+      });
+    } catch (error) {
+      console.error("Meal food upsert failed", error);
+    }
+  }
+
   return Response.json({ id: row.id });
 }
 

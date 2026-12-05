@@ -12,6 +12,7 @@ import { ConfirmSheet } from "./ConfirmSheet";
 import { MealList } from "./MealList";
 import { SummaryCard } from "./SummaryCard";
 import { QuestionThread, type QuestionTurn } from "./QuestionThread";
+import { AppFooter } from "./AppFooter";
 import { Button, Chip, Dots, TextField } from "./ui";
 
 type MealType = (typeof MEAL_TYPES)[number];
@@ -46,7 +47,6 @@ export function Home() {
   } | null>(null);
   const pendingAnswer = useRef<symbol | null>(null);
   const [toast, setToast] = useState("");
-  const [savedFoods, setSavedFoods] = useState<Set<string>>(new Set());
   const isDesktop = useIsDesktop();
   const [calendarMonth, setCalendarMonth] = useState<string | null>(null);
   const [panelMonth, setPanelMonth] = useState(() => monthKey(date));
@@ -134,7 +134,6 @@ export function Home() {
       showToast("음식을 찾지 못했어요. 다르게 적어 볼까요?");
     } else {
       setDraft({ raw, items: result.items });
-      setSavedFoods(new Set());
     }
   }
 
@@ -178,22 +177,6 @@ export function Home() {
 
   const removeItem = (i: number) =>
     setDraft((d) => d && { ...d, items: d.items.filter((_, idx) => idx !== i) });
-
-  async function saveFood(it: MealItem) {
-    try {
-      await api("/api/foods", {
-        body: {
-          name: it.name,
-          unit: it.unit,
-          gramsPerUnit: Math.round((it.grams / it.quantity) * 10) / 10,
-          per100g: it.per100g,
-        },
-      });
-      setSavedFoods((s) => new Set(s).add(it.name));
-    } catch (err) {
-      showToast((err as Error).message);
-    }
-  }
 
   async function confirm() {
     if (!draft) return;
@@ -322,6 +305,7 @@ export function Home() {
           {isDesktop && composer}
           <SummaryCard total={total} />
           <MealList meals={meals} onDelete={deleteMeal} />
+          <AppFooter showFlowLink />
         </Content>
       </Column>
 
@@ -331,12 +315,10 @@ export function Home() {
         <ConfirmSheet
           mealType={mealType}
           items={draft.items}
-          savedFoods={savedFoods}
           saving={busy === "save"}
           onQuantity={setQuantity}
           onGrams={setGrams}
           onRemove={removeItem}
-          onSaveFood={saveFood}
           onConfirm={confirm}
           onClose={closeSheet}
         />

@@ -2,6 +2,7 @@ import { useState } from "react";
 import styled from "@emotion/styled";
 import { api } from "../lib/api";
 import { color, MAX_WIDTH } from "../styles/theme";
+import { AppFooter } from "./AppFooter";
 import { Button, Dots, TextField } from "./ui";
 
 export function LoginScreen({ onSuccess }: { onSuccess: () => void }) {
@@ -23,36 +24,42 @@ export function LoginScreen({ onSuccess }: { onSuccess: () => void }) {
   }
 
   return (
-    <Wrap onSubmit={submit}>
-      <Title>
-        식단 기록을 보려면
-        <br />
-        비밀번호를 입력해 주세요
-      </Title>
-      <TextField
-        type="password"
-        autoFocus
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        placeholder="비밀번호"
-        aria-invalid={!!error}
-      />
-      {error && <Error role="alert">{error}</Error>}
-      <Bottom>
-        <Button type="submit" disabled={pending || !password} style={{ width: "100%" }}>
-          {pending ? <Dots /> : "확인"}
-        </Button>
-      </Bottom>
+    <Wrap>
+      <Form onSubmit={submit}>
+        <Title>
+          식단 기록을 보려면
+          <br />
+          비밀번호를 입력해 주세요
+        </Title>
+        <TextField
+          type="password"
+          autoFocus
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="비밀번호"
+          aria-invalid={!!error}
+        />
+        {error && <Error role="alert">{error}</Error>}
+        <Bottom>
+          <Button type="submit" disabled={pending || !password} style={{ width: "100%" }}>
+            {pending ? <Dots /> : "확인"}
+          </Button>
+        </Bottom>
+      </Form>
+      <AppFooter showFlowLink />
     </Wrap>
   );
 }
 
-const Wrap = styled.form`
+const Wrap = styled.div`
   max-width: ${MAX_WIDTH}px;
   min-height: 100dvh;
   margin: 0 auto;
-  padding: 72px 24px 120px;
+  padding: 72px 24px calc(120px + env(safe-area-inset-bottom));
   background: ${color.white};
+`;
+
+const Form = styled.form`
   display: flex;
   flex-direction: column;
   gap: 12px;

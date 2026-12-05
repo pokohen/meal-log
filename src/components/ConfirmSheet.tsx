@@ -9,12 +9,10 @@ import { Badge, Button, Dots } from "./ui";
 type Props = {
   mealType: string;
   items: MealItem[];
-  savedFoods: Set<string>;
   saving: boolean;
   onQuantity: (index: number, quantity: number) => void;
   onGrams: (index: number, grams: number) => void;
   onRemove: (index: number) => void;
-  onSaveFood: (item: MealItem) => void;
   onConfirm: () => void;
   onClose: () => void;
 };
@@ -74,12 +72,6 @@ export function ConfirmSheet(p: Props) {
                   <b>{fmt(itemNutrients(it).kcal)}kcal</b>
                 </ItemMeta>
                 <ItemActions>
-                  {it.source !== "dict" &&
-                    (p.savedFoods.has(it.name) ? (
-                      <span style={{ color: color.blue500 }}>사전에 저장했어요</span>
-                    ) : (
-                      <TextButton onClick={() => p.onSaveFood(it)}>내 사전에 저장</TextButton>
-                    ))}
                   <TextButton onClick={() => p.onRemove(i)}>빼기</TextButton>
                 </ItemActions>
               </ItemMain>

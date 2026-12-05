@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
 import { AUTH_REQUIRED_EVENT } from "./lib/api";
+import { FlowPage } from "./components/FlowPage";
 import { Home } from "./components/Home";
 import { LoginScreen } from "./components/LoginScreen";
 
 type AuthState = "checking" | "in" | "out";
 
 export default function App() {
+  return location.pathname === "/flow" ? <FlowPage /> : <AuthenticatedApp />;
+}
+
+function AuthenticatedApp() {
   const [auth, setAuth] = useState<AuthState>("checking");
 
   useEffect(() => {

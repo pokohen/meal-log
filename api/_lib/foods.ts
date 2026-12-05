@@ -1,5 +1,5 @@
 import { sql } from "./db.js";
-import type { Food } from "../../src/lib/types.js";
+import type { Food, Nutrients } from "../../src/lib/types.js";
 
 type FoodRow = {
   name: string;
@@ -28,4 +28,21 @@ export async function listFoods(): Promise<Food[]> {
       sodium: Number(r.sodium),
     },
   }));
+}
+
+export async function upsertFood(food: {
+  name: string;
+  unit: string;
+  gramsPerUnit: number;
+  per100g: Nutrients;
+}) {
+  const { name, unit, gramsPerUnit, per100g: n } = food;
+  await sql`
+    insert into foods (name, unit, grams_per_unit, kcal, carbs, protein, fat, sodium)
+    values (${name}, ${unit}, ${gramsPerUnit}, ${n.kcal}, ${n.carbs}, ${n.protein}, ${n.fat}, ${n.sodium})
+    on conflict (name) do update set
+      unit = excluded.unit, grams_per_unit = excluded.grams_per_unit,
+      kcal = excluded.kcal, carbs = excluded.carbs, protein = excluded.protein,
+      fat = excluded.fat, sodium = excluded.sodium
+  `;
 }
