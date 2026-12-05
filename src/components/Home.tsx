@@ -4,8 +4,10 @@ import { api } from "../lib/api";
 import { dateSubtitle, dateTitle, monthKey, shiftKey, todayKey } from "../lib/date";
 import { sumNutrients } from "../lib/nutrition";
 import { MEAL_EMOJI, MEAL_TYPES, type Meal, type MealItem } from "../lib/types";
-import { color, MAX_WIDTH } from "../styles/theme";
+import { useIsDesktop } from "../lib/useIsDesktop";
+import { color, DESKTOP_MIN, MAX_WIDTH, radius } from "../styles/theme";
 import { CalendarSheet } from "./CalendarSheet";
+import { CalendarView } from "./CalendarView";
 import { ConfirmSheet } from "./ConfirmSheet";
 import { MealList } from "./MealList";
 import { SummaryCard } from "./SummaryCard";
@@ -13,6 +15,11 @@ import { Button, Dots, TextField } from "./ui";
 
 type MealType = (typeof MEAL_TYPES)[number];
 const EMPTY_MEALS: Meal[] = [];
+const PANEL_WIDTH = 320;
+const COLUMN_GAP = 24;
+const HEADER_TOP = 28;
+const DESKTOP_MEDIA = `@media (min-width: ${DESKTOP_MIN}px)`;
+const DESKTOP_CONTENT_CENTER = `calc(50% + ${(PANEL_WIDTH + COLUMN_GAP) / 2}px)`;
 
 function guessMealType(): MealType {
   const h = new Date().getHours();
@@ -33,9 +40,15 @@ export function Home() {
   const [busy, setBusy] = useState<"parse" | "save" | null>(null);
   const [toast, setToast] = useState("");
   const [savedFoods, setSavedFoods] = useState<Set<string>>(new Set());
+  const isDesktop = useIsDesktop();
   const [calendarMonth, setCalendarMonth] = useState<string | null>(null);
+  const [panelMonth, setPanelMonth] = useState(() => monthKey(date));
+  const sheetMonth = isDesktop ? null : calendarMonth;
+  const visibleMonth = isDesktop ? panelMonth : sheetMonth;
   const [recordedDays, setRecordedDays] = useState(() => new Map<string, Set<string>>());
   const monthRequests = useRef(new Map<string, symbol>());
+
+  if (isDesktop && calendarMonth !== null) setCalendarMonth(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -57,23 +70,23 @@ export function Home() {
   }, [date, mealRevision, showToast]);
 
   useEffect(() => {
-    if (!calendarMonth || recordedDays.has(calendarMonth) || monthRequests.current.has(calendarMonth)) return;
+    if (!visibleMonth || recordedDays.has(visibleMonth) || monthRequests.current.has(visibleMonth)) return;
 
     const requests = monthRequests.current;
     const request = Symbol();
-    requests.set(calendarMonth, request);
-    api<{ days: string[] }>(`/api/meals?month=${calendarMonth}`)
+    requests.set(visibleMonth, request);
+    api<{ days: string[] }>(`/api/meals?month=${visibleMonth}`)
       .then(({ days }) => {
-        if (requests.get(calendarMonth) !== request) return;
-        setRecordedDays((cache) => new Map(cache).set(calendarMonth, new Set(days)));
+        if (requests.get(visibleMonth) !== request) return;
+        setRecordedDays((cache) => new Map(cache).set(visibleMonth, new Set(days)));
       })
       .catch((e: Error) => {
-        if (requests.get(calendarMonth) === request) showToast(e.message);
+        if (requests.get(visibleMonth) === request) showToast(e.message);
       })
       .finally(() => {
-        if (requests.get(calendarMonth) === request) requests.delete(calendarMonth);
+        if (requests.get(visibleMonth) === request) requests.delete(visibleMonth);
       });
-  }, [calendarMonth, recordedDays, showToast]);
+  }, [visibleMonth, recordedDays, showToast]);
 
   function refreshMeals(affectedDate: string) {
     const month = monthKey(affectedDate);
@@ -172,72 +185,106 @@ export function Home() {
   const closeCalendar = useCallback(() => setCalendarMonth(null), []);
   const openCalendar = () => setCalendarMonth(monthKey(date));
 
+  function selectDate(day: string) {
+    if (day === date) return;
+    setDate(day);
+    setPanelMonth(monthKey(day));
+  }
+
+  const title = (
+    <>
+      <h1>{dateTitle(date)}</h1>
+      <span>{dateSubtitle(date)}</span>
+    </>
+  );
+
+  const composer = (
+    <Composer inert={sheetMonth !== null} onSubmit={analyze}>
+      <Chips role="radiogroup" aria-label="식사 구분">
+        {MEAL_TYPES.map((t) => (
+          <Chip
+            key={t}
+            type="button"
+            role="radio"
+            aria-checked={mealType === t}
+            $active={mealType === t}
+            onClick={() => setMealType(t)}
+          >
+            <span aria-hidden>{MEAL_EMOJI[t]}</span>
+            {t}
+          </Chip>
+        ))}
+      </Chips>
+      <InputRow>
+        <TextField
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="간장1 특란5 버터1 밥1"
+          enterKeyHint="send"
+          disabled={busy === "parse"}
+        />
+        <Button type="submit" $size="md" disabled={busy !== null || !text.trim()} style={{ width: 76 }}>
+          {busy === "parse" ? <Dots /> : "분석"}
+        </Button>
+      </InputRow>
+    </Composer>
+  );
+
   return (
     <Page>
-      <Header inert={calendarMonth !== null}>
-        <CalendarButton aria-label="달력 열기" aria-haspopup="dialog" onClick={openCalendar}>
-          <svg
-            width="22"
-            height="22"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <rect x="3" y="5" width="18" height="16" rx="3" />
-            <path d="M8 3v4m8-4v4M3 10h18" />
-          </svg>
-        </CalendarButton>
-        <NavButton aria-label="이전 날" onClick={() => setDate((d) => shiftKey(d, -1))}>
-          ‹
-        </NavButton>
-        <TitleButton aria-haspopup="dialog" onClick={openCalendar}>
-          <h1>{dateTitle(date)}</h1>
-          <span>{dateSubtitle(date)}</span>
-        </TitleButton>
-        <NavButton aria-label="다음 날" disabled={isToday} onClick={() => setDate((d) => shiftKey(d, 1))}>
-          ›
-        </NavButton>
-      </Header>
-
-      <Content inert={calendarMonth !== null}>
-        <SummaryCard total={total} />
-        <MealList meals={meals} onDelete={deleteMeal} />
-      </Content>
-
-      <Composer inert={calendarMonth !== null} onSubmit={analyze}>
-        <Chips role="radiogroup" aria-label="식사 구분">
-          {MEAL_TYPES.map((t) => (
-            <Chip
-              key={t}
-              type="button"
-              role="radio"
-              aria-checked={mealType === t}
-              $active={mealType === t}
-              onClick={() => setMealType(t)}
-            >
-              <span aria-hidden>{MEAL_EMOJI[t]}</span>
-              {t}
-            </Chip>
-          ))}
-        </Chips>
-        <InputRow>
-          <TextField
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="간장1 특란5 버터1 밥1"
-            enterKeyHint="send"
-            disabled={busy === "parse"}
+      {isDesktop && (
+        <CalendarPanel aria-label="달력">
+          <CalendarView
+            month={panelMonth}
+            selectedDate={date}
+            recordedDays={recordedDays.get(panelMonth)}
+            onMonthChange={setPanelMonth}
+            onSelect={selectDate}
           />
-          <Button type="submit" $size="md" disabled={busy !== null || !text.trim()} style={{ width: 76 }}>
-            {busy === "parse" ? <Dots /> : "분석"}
-          </Button>
-        </InputRow>
-      </Composer>
+        </CalendarPanel>
+      )}
+      <Column>
+        <Header inert={sheetMonth !== null}>
+          {!isDesktop && (
+            <CalendarButton aria-label="달력 열기" aria-haspopup="dialog" onClick={openCalendar}>
+              <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <rect x="3" y="5" width="18" height="16" rx="3" />
+                <path d="M8 3v4m8-4v4M3 10h18" />
+              </svg>
+            </CalendarButton>
+          )}
+          <NavButton aria-label="이전 날" onClick={() => selectDate(shiftKey(date, -1))}>
+            ‹
+          </NavButton>
+          {isDesktop ? (
+            <Title as="div">{title}</Title>
+          ) : (
+            <Title aria-haspopup="dialog" onClick={openCalendar}>{title}</Title>
+          )}
+          <NavButton aria-label="다음 날" disabled={isToday} onClick={() => selectDate(shiftKey(date, 1))}>
+            ›
+          </NavButton>
+        </Header>
 
-      {draft && !calendarMonth && (
+        <Content inert={sheetMonth !== null}>
+          {isDesktop && composer}
+          <SummaryCard total={total} />
+          <MealList meals={meals} onDelete={deleteMeal} />
+        </Content>
+      </Column>
+
+      {!isDesktop && composer}
+
+      {draft && !sheetMonth && (
         <ConfirmSheet
           mealType={mealType}
           items={draft.items}
@@ -252,14 +299,14 @@ export function Home() {
         />
       )}
 
-      {calendarMonth && (
+      {sheetMonth && (
         <CalendarSheet
-          month={calendarMonth}
+          month={sheetMonth}
           selectedDate={date}
-          recordedDays={recordedDays.get(calendarMonth)}
+          recordedDays={recordedDays.get(sheetMonth)}
           onMonthChange={setCalendarMonth}
           onSelect={(day) => {
-            setDate(day);
+            selectDate(day);
             closeCalendar();
           }}
           onClose={closeCalendar}
@@ -276,13 +323,43 @@ const Page = styled.div`
   margin: 0 auto;
   min-height: 100dvh;
   padding-bottom: calc(150px + env(safe-area-inset-bottom));
+
+  ${DESKTOP_MEDIA} {
+    display: grid;
+    grid-template-columns: ${PANEL_WIDTH}px ${MAX_WIDTH}px;
+    gap: ${COLUMN_GAP}px;
+    align-items: start;
+    max-width: ${PANEL_WIDTH + COLUMN_GAP + MAX_WIDTH}px;
+    padding-top: ${HEADER_TOP}px;
+    padding-bottom: 40px;
+  }
+`;
+
+const CalendarPanel = styled.aside`
+  grid-column: 1;
+  grid-row: 1;
+  position: sticky;
+  top: ${HEADER_TOP}px;
+  padding: 20px;
+  border-radius: ${radius.lg}px;
+  background: ${color.white};
+`;
+
+const Column = styled.div`
+  min-width: 0;
+  grid-column: 2;
+  grid-row: 1;
 `;
 
 const Header = styled.header`
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 28px 12px 16px;
+  padding: ${HEADER_TOP}px 12px 16px;
+
+  ${DESKTOP_MEDIA} {
+    padding-top: 0;
+  }
 `;
 
 const NavButton = styled.button`
@@ -308,7 +385,7 @@ const CalendarButton = styled(NavButton)`
   place-items: center;
 `;
 
-const TitleButton = styled.button`
+const Title = styled.button`
   flex: 1;
   text-align: left;
   padding: 0 4px;
@@ -343,6 +420,15 @@ const Composer = styled.form`
   border-radius: 24px 24px 0 0;
   background: ${color.white};
   box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.06);
+
+  ${DESKTOP_MEDIA} {
+    position: static;
+    z-index: auto;
+    transform: none;
+    padding: 24px 20px;
+    border-radius: ${radius.lg}px;
+    box-shadow: none;
+  }
 `;
 
 const Chips = styled.div`
@@ -383,4 +469,9 @@ const Toast = styled.div`
   color: ${color.white};
   font-size: 15px;
   white-space: nowrap;
+
+  ${DESKTOP_MEDIA} {
+    left: ${DESKTOP_CONTENT_CENTER};
+    bottom: 32px;
+  }
 `;

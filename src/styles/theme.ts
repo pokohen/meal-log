@@ -25,3 +25,4 @@ export const color = {
 export const radius = { sm: 8, md: 14, lg: 20, xl: 24 } as const;
 
 export const MAX_WIDTH = 480;
+export const DESKTOP_MIN = 960;
