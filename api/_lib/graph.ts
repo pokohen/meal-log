@@ -1,0 +1,281 @@
+import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
+import { embed, generateText, Output } from "ai";
+import { z } from "zod";
+import type { Food, MealItem, Nutrients } from "../../src/lib/types.js";
+import { lookupFoodOnWeb } from "./claude.js";
+import { sql } from "./db.js";
+import { NutrientsSchema } from "./schemas.js";
+
+const MODEL = process.env.PARSE_MODEL || "openai/gpt-oss-120b";
+
+const SplitItemSchema = z.object({
+  input: z.string().describe("이 항목에 해당하는 원문"),
+  name: z.string().trim().min(1),
+  brand: z.string().trim().min(1).nullable(),
+  quantity: z.number(),
+  explicitGrams: z.number().nullable(),
+});
+
+const EstimateSchema = z.object({
+  unit: z.string().trim().min(1),
+  gramsPerUnit: z.number().positive(),
+  per100g: NutrientsSchema,
+});
+
+type SplitItem = z.infer<typeof SplitItemSchema>;
+type ResolvedItem = z.infer<typeof EstimateSchema> & {
+  name: string;
+  brand: string | null;
+  source: MealItem["source"];
+  sourceUrl?: string;
+  candidates?: MealItem["candidates"];
+};
+
+type FoodRow = {
+  id: number;
+  name: string;
+  brand: string | null;
+  unit: string;
+  grams_per_unit: string;
+  kcal: string;
+  carbs: string;
+  protein: string;
+  fat: string;
+  sodium: string;
+  source: "web" | "ai";
+  source_url: string | null;
+};
+
+const State = Annotation.Root({
+  text: Annotation<string>(),
+  foods: Annotation<Food[]>(),
+  parsed: Annotation<SplitItem[]>(),
+  resolved: Annotation<(ResolvedItem | null)[]>(),
+  unresolvedIdx: Annotation<number[]>(),
+  items: Annotation<MealItem[]>(),
+});
+
+function displayName({ name, brand }: { name: string; brand: string | null }) {
+  return brand ? `${brand} ${name}` : name;
+}
+
+async function split({ text, foods }: typeof State.State) {
+  const dictionary = foods.map(({ name, aliases }) => ({ name, aliases }));
+  const { output } = await generateText({
+    model: MODEL,
+    output: Output.object({ schema: z.object({ items: z.array(SplitItemSchema) }) }),
+    prompt: `사용자가 먹은 음식을 '이름+수량' 형태로 짧게 적었다. 각 항목을 입력 순서대로 분리하라.
+
+규칙:
+- 공백, 쉼표, 줄바꿈으로 항목이 나뉜다. 붙여 쓴 경우(예: "밥1김치조금")도 나눈다.
+- input에는 해당 항목에 해당하는 원문 부분만 넣는다. 다른 항목이나 입력 줄 전체를 넣지 않는다.
+- 브랜드나 가게가 원문에 있으면 brand로 분리한다. 예: "한솥 치킨마요" → brand "한솥", name "치킨마요". 없으면 brand는 null이다.
+- 숫자 뒤에 g/ml가 붙으면(예: "밥200g") 그 값을 explicitGrams에 넣고 quantity는 1로 둔다. 직접 적은 중량이 없으면 explicitGrams는 null이다.
+- 이름 뒤 숫자(단위 없음)는 수량이다. "반"은 0.5, "조금"은 0.3, 숫자가 없으면 1.
+- 사전의 음식 이름이나 별칭과 일치하면 사전의 name을 그대로 쓴다.
+- 음식이 아닌 내용은 무시한다.
+
+내 사전: ${JSON.stringify(dictionary)}
+입력: ${text}`,
+  });
+  return { parsed: output.items };
+}
+
+async function foodEmbedding(name: string, brand: string | null) {
+  try {
+    const { embedding } = await embed({
+      model: "openai/text-embedding-3-small",
+      value: `${brand ?? ""} ${name}`,
+    });
+    return JSON.stringify(embedding);
+  } catch {
+    console.warn("Food embedding failed");
+    return null;
+  }
+}
+
+function normalizeUnit(unit: string) {
+  return unit.trim().replace(/^\d+(?:\.\d+)?\s*/, "");
+}
+
+function fromRow(row: FoodRow, source: ResolvedItem["source"] = "db"): ResolvedItem {
+  const per100g: Nutrients = {
+    kcal: Number(row.kcal),
+    carbs: Number(row.carbs),
+    protein: Number(row.protein),
+    fat: Number(row.fat),
+    sodium: Number(row.sodium),
+  };
+  return {
+    name: row.name,
+    brand: row.brand,
+    unit: normalizeUnit(row.unit),
+    gramsPerUnit: Number(row.grams_per_unit),
+    per100g,
+    source,
+    sourceUrl: row.source_url ?? undefined,
+  };
+}
+
+async function searchFoods(item: SplitItem) {
+  const rows = await sql`
+    select *, similarity(lower(name), lower(${item.name})) as score
+    from food_items
+    where similarity(lower(name), lower(${item.name})) >= 0.45
+    order by score desc, id
+    limit 5
+  ` as (FoodRow & { score: number })[];
+
+  const strong = rows.filter(({ score }) => score >= 0.75);
+  const normalizeBrand = (brand: string | null) => brand?.trim().toLowerCase() ?? null;
+  const explicitBrand = normalizeBrand(item.brand);
+  if (explicitBrand !== null) {
+    const best = strong.find(({ brand }) => normalizeBrand(brand) === explicitBrand);
+    if (best) return fromRow(best);
+  } else {
+    const input = item.input.toLowerCase();
+    const mentioned = strong.filter(({ brand }) => {
+      const normalized = normalizeBrand(brand);
+      return normalized && input.includes(normalized);
+    });
+    const mentionedBrands = new Set(mentioned.map(({ brand }) => normalizeBrand(brand)));
+    if (mentionedBrands.size === 1) return fromRow(mentioned[0]);
+
+    const brands = new Set(strong.map(({ brand }) => normalizeBrand(brand)));
+    if (brands.size === 1) return fromRow(strong[0]);
+    if (brands.size > 1) {
+      return {
+        ...fromRow(strong.find(({ brand }) => brand === null) ?? strong[0]),
+        candidates: strong.map(({ id, name, brand }) => ({ id, name, brand })),
+      };
+    }
+  }
+
+  const vector = await foodEmbedding(item.name, item.brand);
+  if (!vector) return null;
+  const nearest = await sql`
+    select *, embedding <=> ${vector}::vector as distance
+    from food_items
+    where embedding is not null
+    order by distance
+    limit 3
+  ` as (FoodRow & { distance: number })[];
+  const match = nearest.find(({ brand, distance }) =>
+    1 - distance >= 0.85 && (explicitBrand === null || normalizeBrand(brand) === explicitBrand),
+  );
+  return match ? fromRow(match) : null;
+}
+
+async function resolve({ parsed, foods }: typeof State.State) {
+  const dictionary = new Map<string, Food>();
+  for (const food of foods) {
+    for (const name of [food.name, ...food.aliases]) dictionary.set(name, food);
+  }
+
+  const resolved: (ResolvedItem | null)[] = [];
+  const unresolvedIdx: number[] = [];
+  for (const [index, item] of parsed.entries()) {
+    const food = dictionary.get(displayName(item)) ?? dictionary.get(item.name);
+    const match: ResolvedItem | null = food ? {
+      name: food.name,
+      brand: null,
+      unit: food.unit,
+      gramsPerUnit: food.grams_per_unit,
+      per100g: food.per100g,
+      source: "dict",
+    } : await searchFoods(item);
+    resolved.push(match);
+    if (!match) unresolvedIdx.push(index);
+  }
+  return { resolved, unresolvedIdx };
+}
+
+async function lookupItem(item: SplitItem): Promise<ResolvedItem> {
+  let lookup: Awaited<ReturnType<typeof lookupFoodOnWeb>>;
+  try {
+    lookup = await lookupFoodOnWeb(item.name, item.brand);
+  } catch {
+    const { output } = await generateText({
+      model: MODEL,
+      output: Output.object({ schema: EstimateSchema }),
+      prompt: `한국에서 먹는 "${displayName(item)}"의 일반적인 1회 제공량 단위와 중량(g), 100g당 영양성분을 추정하라.`,
+    });
+    return { ...output, unit: normalizeUnit(output.unit), name: item.name, brand: item.brand, source: "ai" };
+  }
+
+  const { name, brand, gramsPerUnit, per100g, sourceUrl, isEstimate } = lookup;
+  const unit = normalizeUnit(lookup.unit);
+  const source = sourceUrl ? "web" : "ai";
+  const vector = await foodEmbedding(name, brand);
+  try {
+    const inserted = await sql`
+      insert into food_items
+        (name, brand, unit, grams_per_unit, kcal, carbs, protein, fat, sodium, source, source_url, is_estimate, embedding)
+      values
+        (${name}, ${brand}, ${unit}, ${gramsPerUnit}, ${per100g.kcal}, ${per100g.carbs}, ${per100g.protein},
+         ${per100g.fat}, ${per100g.sodium}, ${source}, ${sourceUrl}, ${isEstimate || !sourceUrl}, ${vector}::vector)
+      on conflict (lower(name), coalesce(lower(brand), '')) do nothing
+      returning *
+    ` as FoodRow[];
+    if (inserted[0]) return fromRow(inserted[0], inserted[0].source);
+
+    const existing = await sql`
+      select * from food_items
+      where lower(name) = lower(${name})
+        and coalesce(lower(brand), '') = coalesce(lower(${brand}), '')
+    ` as FoodRow[];
+    if (existing[0]) return fromRow(existing[0], existing[0].source);
+  } catch {
+    console.warn("Food lookup cache write failed");
+  }
+  return { name, brand, unit, gramsPerUnit, per100g, source, sourceUrl: sourceUrl ?? undefined };
+}
+
+async function webLookup({ parsed, resolved, unresolvedIdx }: typeof State.State) {
+  const matches = await Promise.all(unresolvedIdx.map(async (index) => ({
+    index,
+    food: await lookupItem(parsed[index]),
+  })));
+  const updated = [...resolved];
+  for (const { index, food } of matches) updated[index] = food;
+  return { resolved: updated };
+}
+
+function assemble({ parsed, resolved }: typeof State.State) {
+  const items = parsed.map((item, index): MealItem => {
+    const food = resolved[index];
+    if (!food) throw new Error(`Missing resolution for meal item ${index}`);
+    const grams = item.explicitGrams ?? item.quantity * food.gramsPerUnit;
+    return {
+      name: displayName(food),
+      quantity: Math.round((grams / food.gramsPerUnit) * 100) / 100,
+      unit: food.unit,
+      grams: Math.round(grams * 10) / 10,
+      per100g: food.per100g,
+      source: food.source,
+      sourceUrl: food.sourceUrl,
+      candidates: food.candidates,
+    };
+  });
+  return { items };
+}
+
+const graph = new StateGraph(State)
+  .addNode("split", split)
+  .addNode("resolve", resolve)
+  .addNode("webLookup", webLookup)
+  .addNode("assemble", assemble)
+  .addEdge(START, "split")
+  .addEdge("split", "resolve")
+  .addConditionalEdges("resolve", ({ unresolvedIdx }) => unresolvedIdx.length ? "webLookup" : "assemble", [
+    "webLookup",
+    "assemble",
+  ])
+  .addEdge("webLookup", "assemble")
+  .addEdge("assemble", END)
+  .compile();
+
+export async function parseMeal(text: string, foods: Food[]): Promise<{ items: MealItem[] }> {
+  const { items } = await graph.invoke({ text, foods });
+  return { items };
+}

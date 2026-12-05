@@ -21,6 +21,20 @@ type Props = {
 
 const fmt = (n: number) => Math.round(n).toLocaleString("ko-KR");
 const STEP = 0.5;
+const SOURCE_BADGES = {
+  dict: { label: "사전", tone: "blue" },
+  db: { label: "저장됨", tone: "blue" },
+  web: { label: "웹 검색", tone: "orange" },
+  ai: { label: "AI 추정", tone: "orange" },
+} as const;
+
+function SourceBadge({ source, sourceUrl }: Pick<MealItem, "source" | "sourceUrl">) {
+  const { label, tone } = SOURCE_BADGES[source];
+  const badge = <Badge $tone={tone}>{label}</Badge>;
+  return source === "web" && sourceUrl ? (
+    <a href={sourceUrl} target="_blank" rel="noopener noreferrer">{badge}</a>
+  ) : badge;
+}
 
 export function ConfirmSheet(p: Props) {
   const total = sumNutrients(p.items.map(itemNutrients));
@@ -53,16 +67,14 @@ export function ConfirmSheet(p: Props) {
               <ItemMain>
                 <ItemName>
                   {it.name}{" "}
-                  <Badge $tone={it.source === "dict" ? "blue" : "orange"}>
-                    {it.source === "dict" ? "내 사전" : "AI 추정"}
-                  </Badge>
+                  <SourceBadge source={it.source} sourceUrl={it.sourceUrl} />
                 </ItemName>
                 <ItemMeta>
                   <GramInput value={it.grams} onCommit={(g) => p.onGrams(i, g)} />g ·{" "}
                   <b>{fmt(itemNutrients(it).kcal)}kcal</b>
                 </ItemMeta>
                 <ItemActions>
-                  {it.source === "ai" &&
+                  {it.source !== "dict" &&
                     (p.savedFoods.has(it.name) ? (
                       <span style={{ color: color.blue500 }}>사전에 저장했어요</span>
                     ) : (

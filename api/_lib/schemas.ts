@@ -15,7 +15,9 @@ export const MealItemSchema = z.object({
   unit: z.string(),
   grams: z.number().nonnegative(),
   per100g: NutrientsSchema,
-  source: z.enum(["dict", "ai"]),
+  source: z.enum(["dict", "db", "web", "ai"]),
+  sourceUrl: z.url({ protocol: /^https?$/ }).optional(),
+  candidates: z.array(z.object({ id: z.number().int(), name: z.string(), brand: z.string().nullable() })).optional(),
 });
 
 export const SaveMealSchema = z.object({

@@ -37,3 +37,29 @@ insert into foods (name, aliases, unit, grams_per_unit, kcal, carbs, protein, fa
   ('버터', '{가염버터}', '조각(10g)', 10, 717, 0.1, 0.9, 81, 643),
   ('밥', '{쌀밥,흰밥,공기밥}', '공기', 210, 130, 28.2, 2.7, 0.3, 1)
 on conflict (name) do nothing;
+
+create extension if not exists vector;
+create extension if not exists pg_trgm;
+
+create table if not exists food_items (
+  id serial primary key,
+  name text not null,
+  brand text,
+  aliases text[] not null default '{}',
+  unit text not null,
+  grams_per_unit numeric not null,
+  kcal numeric not null,
+  carbs numeric not null,
+  protein numeric not null,
+  fat numeric not null,
+  sodium numeric not null default 0,
+  source text not null check (source in ('web', 'ai')),
+  source_url text,
+  is_estimate boolean not null default true,
+  embedding vector(1536),
+  created_at timestamptz not null default now()
+);
+
+create unique index if not exists food_items_name_brand_idx on food_items (lower(name), coalesce(lower(brand), ''));
+create index if not exists food_items_name_trgm_idx on food_items using gin (name gin_trgm_ops);
+create index if not exists food_items_embedding_idx on food_items using hnsw (embedding vector_cosine_ops);

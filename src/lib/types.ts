@@ -12,7 +12,9 @@ export type MealItem = {
   unit: string;
   grams: number;
   per100g: Nutrients;
-  source: "dict" | "ai";
+  source: "dict" | "db" | "web" | "ai";
+  sourceUrl?: string;
+  candidates?: { id: number; name: string; brand: string | null }[];
 };
 
 export type Food = {
