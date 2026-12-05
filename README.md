@@ -10,7 +10,7 @@
 4. 사전에 없는 음식은 LLM 추정치 사용 → `AI 추정` 표시. "사전에 저장"을 누르면 다음부터 고정값으로 쓴다.
 5. 표에서 수량/중량을 고친 뒤 저장 → meals 테이블
 
-LLM은 Vercel AI Gateway로 호출한다 (기본 `anthropic/claude-haiku-5.5`, `PARSE_MODEL`로 변경).
+LLM은 Vercel AI Gateway로 호출한다 (기본 `openai/gpt-oss-120b`(무료 티어 가능), `PARSE_MODEL`로 변경).
 
 ## 로컬 실행
 

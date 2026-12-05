@@ -2,7 +2,8 @@ import { generateText, Output } from "ai";
 import { z } from "zod";
 import { NutrientsSchema, type Food, type MealItem } from "./types";
 
-const MODEL = process.env.PARSE_MODEL || "anthropic/claude-haiku-5.5";
+// AI Gateway 무료 티어에서 쓸 수 있는 모델. 크레딧을 충전하면 PARSE_MODEL로 바꿀 수 있다.
+const MODEL = process.env.PARSE_MODEL || "openai/gpt-oss-120b";
 
 /** LLM이 채워야 하는 형식. 스키마에 맞지 않으면 SDK가 에러를 던진다. */
 const ParsedSchema = z.object({
@@ -54,11 +55,13 @@ export async function parseMeal(text: string, foods: Food[]): Promise<MealItem[]
     prompt: buildPrompt(text, foods),
   });
 
-  const byName = new Map(foods.map((f) => [f.name, f]));
+  // 이름과 별칭으로 찾는다. LLM이 dictName을 놓쳐도 서버에서 한 번 더 맞춰 본다.
+  const byName = new Map<string, Food>();
+  for (const f of foods) for (const n of [f.name, ...f.aliases]) byName.set(n, f);
 
   // 사전에 있는 음식은 LLM 추정치 대신 사전 값으로 계산한다.
   return output.items.map((it): MealItem => {
-    const food = it.dictName ? byName.get(it.dictName) : undefined;
+    const food = byName.get(it.dictName ?? "") ?? byName.get(it.name.trim());
     if (food) {
       const grams = it.explicitGrams ?? it.quantity * food.grams_per_unit;
       return {
