@@ -1,0 +1,33 @@
+import { z } from "zod";
+import { MEAL_TYPES } from "../../src/lib/types.js";
+
+export const NutrientsSchema = z.object({
+  kcal: z.number().describe("열량 kcal"),
+  carbs: z.number().describe("탄수화물 g"),
+  protein: z.number().describe("단백질 g"),
+  fat: z.number().describe("지방 g"),
+  sodium: z.number().describe("나트륨 mg"),
+});
+
+export const MealItemSchema = z.object({
+  name: z.string().min(1),
+  quantity: z.number().positive(),
+  unit: z.string(),
+  grams: z.number().nonnegative(),
+  per100g: NutrientsSchema,
+  source: z.enum(["dict", "ai"]),
+});
+
+export const SaveMealSchema = z.object({
+  eatenOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  mealType: z.enum(MEAL_TYPES),
+  rawInput: z.string(),
+  items: z.array(MealItemSchema).min(1),
+});
+
+export const FoodSchema = z.object({
+  name: z.string().min(1),
+  unit: z.string().min(1),
+  gramsPerUnit: z.number().positive(),
+  per100g: NutrientsSchema,
+});

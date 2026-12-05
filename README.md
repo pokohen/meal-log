@@ -12,14 +12,23 @@
 
 LLM은 Vercel AI Gateway로 호출한다 (기본 `openai/gpt-oss-120b`(무료 티어 가능), `PARSE_MODEL`로 변경).
 
+## 구조
+
+- 프론트: Vite + React + Emotion (`src/`), 디자인 토큰은 `src/styles/theme.ts`
+- API: Vercel Functions (`api/*.ts`), 서버 전용 코드는 `api/_lib/`
+- 공용 타입·계산: `src/lib/types.ts`, `src/lib/nutrition.ts`
+- 인증: `APP_PASSWORD`로 만든 쿠키를 각 API가 확인 (`api/_lib/auth.ts`)
+
 ## 로컬 실행
 
 ```bash
-cp .env.example .env.local   # 값 채우기
+npx vercel env pull .env.local   # 또는 .env.example을 복사해서 채우기
 npm install
-npm run db:setup             # 테이블 생성 + 기본 사전(간장/특란/버터/밥)
-npm run dev
+npm run db:setup                 # 테이블 생성 + 기본 사전(간장/특란/버터/밥)
+npm run dev:vercel               # 프론트 + API 함께 실행 (vercel dev)
 ```
+
+`npm run dev`는 프론트(Vite)만 띄우므로 API가 필요하면 `dev:vercel`을 쓴다.
 
 ## Vercel 배포
 

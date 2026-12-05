@@ -1,4 +1,4 @@
-import { NUTRIENTS, type MealItem, type Nutrients } from "./types";
+import { NUTRIENTS, type MealItem, type Nutrients } from "./types.js";
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
