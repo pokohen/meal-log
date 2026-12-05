@@ -233,13 +233,16 @@ const TextButton = styled.button`
 `;
 
 const GramField = styled.input`
-  width: 56px;
-  padding: 2px 6px;
+  width: 48px;
+  margin-right: 2px;
+  padding: 2px 4px;
   border: none;
   border-radius: 6px;
   background: ${color.grey100};
   font-size: 14px;
-  text-align: right;
+  font-weight: 600;
+  color: ${color.grey800};
+  text-align: center;
   outline: none;
 
   &:focus {

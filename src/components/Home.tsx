@@ -172,7 +172,8 @@ export function Home() {
               $active={mealType === t}
               onClick={() => setMealType(t)}
             >
-              {MEAL_EMOJI[t]} {t}
+              <span aria-hidden>{MEAL_EMOJI[t]}</span>
+              {t}
             </Chip>
           ))}
         </Chips>
@@ -296,6 +297,9 @@ const Chips = styled.div`
 `;
 
 const Chip = styled.button<{ $active: boolean }>`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   height: 34px;
   padding: 0 12px;
   border-radius: 999px;
