@@ -85,9 +85,9 @@ export function FlowPage() {
             </Note>
             <Legend>
               <li><strong>split</strong> · AI Gateway의 gpt-oss-120b가 입력을 분리하고 zod 스키마에 맞춰 출력해요.</li>
-              <li><strong>resolve</strong> · 내 사전 이름·별칭, 글자 유사도와 브랜드, 임베딩 의미 검색 순으로 확인해요. 임베딩 생성에 실패하면 의미 검색을 건너뛰어요.</li>
+              <li><strong>resolve</strong> · 내 사전의 이름·별칭을 먼저 확인하고, 저장된 음식은 글자 유사도(트라이그램)와 브랜드로 비교해요. 브랜드를 적지 않았고 기준을 충족한 브랜드 후보가 있으면 브랜드를 물어봐요.</li>
               <li><strong>askBrand</strong> · 사용자 답변으로 재개하고 애매한 항목이 더 있으면 다시 질문해요.</li>
-              <li><strong>lookupOne → joinLookups</strong> · 찾지 못한 음식마다 <code>Send</code>로 병렬 웹 검색을 보내요. Claude의 100g당 조회 결과를 캐시하고, 호출이 실패하면 gpt-oss로 추정해요. 리듀서(reducer)가 결과를 입력 순번별로 합치면 <code>joinLookups</code>가 해당 음식의 검색 결과를 채워요.</li>
+              <li><strong>lookupOne → joinLookups</strong> · 찾지 못한 음식마다 <code>Send</code>로 병렬 웹 검색을 보내요. 의미 검색은 Qwen3 임베딩을 사용하며 질문에 검색 지시문을 붙여요. 비슷한 음식 상위 3개(코사인 유사도 0.45 이상)를 웹 조회와 추정 프롬프트에 참고 자료로 넣어요(RAG). 같은 음식과 비슷한 음식의 점수가 겹치므로 의미 검색 결과로 음식을 자동 매칭하지 않아요. 공식 자료가 없어서 추정할 때만 활용해요. Claude 조회 결과를 캐시하고, 호출이 실패하면 gpt-oss로 추정해요. 리듀서(reducer)가 결과를 입력 순번별로 합치면 <code>joinLookups</code>가 해당 음식의 검색 결과를 채워요.</li>
               <li><strong>askQuantity</strong> · 음식의 단위를 확인한 뒤, 수량을 적지 않은 항목을 입력 순서대로 물어봐요.</li>
               <li><strong>assemble</strong> · 수량과 1회 제공량으로 중량을 구한 뒤, 100g당 영양성분을 적용해요.</li>
             </Legend>

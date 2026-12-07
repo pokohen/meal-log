@@ -75,13 +75,13 @@ export function GraphDiagram() {
         detail="한 줄 입력을 음식·브랜드·수량·명시 중량으로 나눔"
         chip="gpt-oss-120b · AI Gateway · 구조화 출력(zod)" />
       <NodeBox x={180} y={184} width={440} title="resolve · 음식 찾기"
-        detail="① 내 사전 이름·별칭 → ② 글자 유사도·브랜드 → ③ 의미 검색"
-        chip="foods · food_items · pg_trgm · pgvector" />
+        detail="내 사전 이름·별칭 → 글자 유사도·브랜드"
+        chip="foods · food_items · pg_trgm" />
 
       <path d="M400 302L502 344L400 386L298 344Z" fill={color.blue50} stroke={color.blue500} />
       <text x="400" y="349" fontWeight="700">검색 결과</text>
       <g fontSize="13" fill={color.grey700}>
-        <text x="218" y="334">브랜드 후보 여러 개</text>
+        <text x="218" y="334">브랜드 확인 필요</text>
         <text x="573" y="334">DB에 없음</text>
         <text x="440" y="410">모두 찾음</text>
         <text x="327" y="632">필요 시 수량 질문</text>
@@ -94,7 +94,7 @@ export function GraphDiagram() {
         detail="실행을 멈추고 사용자 답으로 재개"
         chip="interrupt() → Command({ resume })" />
       <NodeBox x={527} y={416} width={256} title="웹 검색 · 음식마다 Send"
-        detail="병렬 조회 → 리듀서(reducer)로 결과 합치기"
+        detail="의미 검색 · 참고 음식 최대 3개"
         chip="Claude Opus 5.5 · web_search" />
       <NodeBox x={527} y={570} width={256} title="gpt-oss 추정" />
       <NodeBox x={225} y={654} width={350} title="assemble · 계산"

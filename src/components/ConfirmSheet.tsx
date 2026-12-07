@@ -26,12 +26,17 @@ const SOURCE_BADGES = {
   ai: { label: "AI 추정", tone: "orange" },
 } as const;
 
-function SourceBadge({ source, sourceUrl }: Pick<MealItem, "source" | "sourceUrl">) {
+function SourceBadge({ source, sourceUrl, references }: MealItem) {
   const { label, tone } = SOURCE_BADGES[source];
   const badge = <Badge $tone={tone}>{label}</Badge>;
   return source === "web" && sourceUrl ? (
     <a href={sourceUrl} target="_blank" rel="noopener noreferrer">{badge}</a>
-  ) : badge;
+  ) : (
+    <>
+      {badge}
+      {source === "ai" && !!references?.length && <ReferenceNames>참고: {references.join(", ")}</ReferenceNames>}
+    </>
+  );
 }
 
 export function ConfirmSheet(p: Props) {
@@ -65,7 +70,7 @@ export function ConfirmSheet(p: Props) {
               <ItemMain>
                 <ItemName>
                   {it.name}{" "}
-                  <SourceBadge source={it.source} sourceUrl={it.sourceUrl} />
+                  <SourceBadge {...it} />
                 </ItemName>
                 <ItemMeta>
                   <GramInput value={it.grams} onCommit={(g) => p.onGrams(i, g)} />g ·{" "}
@@ -209,6 +214,13 @@ const ItemName = styled.p`
   margin: 0;
   font-size: 17px;
   font-weight: 600;
+`;
+
+const ReferenceNames = styled.small`
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: ${color.grey600};
 `;
 
 const ItemMeta = styled.p`

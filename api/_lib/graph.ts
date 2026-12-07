@@ -1,15 +1,20 @@
 import { Annotation, Command, END, interrupt, Send, START, StateGraph, type LangGraphRunnableConfig } from "@langchain/langgraph";
 import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
-import { embed, generateText, Output } from "ai";
+import { generateText, Output } from "ai";
 import { z } from "zod";
 import type { Food, MealItem, Nutrients, ParseAnswer, ParseQuestion, ParseResult, StreamEvent } from "../../src/lib/types.js";
 import { buildFallbackSplitItem, mentionsBrand, recoverBrand } from "./brand.js";
 import { lookupFoodOnWeb } from "./claude.js";
 import { sql } from "./db.js";
+import { foodEmbedding, foodQueryEmbedding } from "./embedding.js";
+import { referencePrompt, type FoodReference } from "./food-references.js";
 import { hasExplicitQuantity, inputAmount, sameUnit, topicParticle } from "./quantity.js";
 import { NutrientsSchema } from "./schemas.js";
+import { restoreSplitName } from "./split-guard.js";
 
 const MODEL = process.env.PARSE_MODEL || "openai/gpt-oss-120b";
+
+const REFERENCE_MIN = 0.45;
 
 const SplitItemSchema = z.object({
   input: z.string().describe("이 항목에 해당하는 원문"),
@@ -23,14 +28,16 @@ const EstimateSchema = z.object({
   unit: z.string().trim().min(1),
   gramsPerUnit: z.number().positive(),
   per100g: NutrientsSchema,
+  referenceNames: z.array(z.string()),
 });
 
 type SplitItem = z.infer<typeof SplitItemSchema>;
-type ResolvedItem = z.infer<typeof EstimateSchema> & {
+type ResolvedItem = Omit<z.infer<typeof EstimateSchema>, "referenceNames"> & {
   name: string;
   brand: string | null;
   source: MealItem["source"];
   sourceUrl?: string;
+  references?: string[];
   candidates?: MealItem["candidates"];
 };
 
@@ -96,7 +103,8 @@ async function split({ text, foods }: typeof State.State, config: LangGraphRunna
 - 숫자 뒤에 g/ml가 붙으면(예: "밥200g") 그 값을 explicitGrams에 넣고 quantity는 1로 둔다. 직접 적은 중량이 없으면 explicitGrams는 null이다.
 - 이름 뒤 숫자(단위 없음)는 수량이다. "두 개"처럼 한글로 적은 수량도 숫자로 변환한다.
 - "반"은 0.5, "조금"은 0.3, 수량이 없으면 1.
-- 사전의 음식 이름이나 별칭과 일치하면 사전의 name을 그대로 쓴다.
+- 브랜드와 수량을 제외한 음식 이름 전체가 사전의 음식 이름이나 별칭과 정확히 일치할 때만 사전의 name을 그대로 쓴다.
+- "김치제육치즈밥"은 사전의 "밥"과 다른 음식이므로 name "김치제육치즈밥" 그대로 둔다.
 - 음식이 아닌 내용은 무시한다.
 
 내 사전: ${JSON.stringify(dictionary)}
@@ -116,9 +124,10 @@ async function split({ text, foods }: typeof State.State, config: LangGraphRunna
   const useFallback = output.items.length === 0 && text.trim() !== "";
   if (useFallback) console.warn("Split returned no items", { attempt: 2 });
 
-  const parsed = output.items.map((item) => item.brand === null
-    ? { ...item, brand: recoverBrand(item.input, item.name, []) }
-    : item);
+  const parsed = output.items.map((item) => {
+    const name = restoreSplitName(item, dictionary);
+    return { ...item, name, brand: item.brand ?? recoverBrand(item.input, name, []) };
+  });
   if (!useFallback && !parsed.some(({ brand }) => brand === null)) return { parsed };
 
   const rows = await sql`
@@ -131,19 +140,6 @@ async function split({ text, foods }: typeof State.State, config: LangGraphRunna
       ? { ...item, brand: recoverBrand(item.input, item.name, knownBrands) }
       : item),
   };
-}
-
-async function foodEmbedding(name: string, brand: string | null) {
-  try {
-    const { embedding } = await embed({
-      model: "openai/text-embedding-3-small",
-      value: `${brand ?? ""} ${name}`,
-    });
-    return JSON.stringify(embedding);
-  } catch {
-    console.warn("Food embedding failed");
-    return null;
-  }
 }
 
 function normalizeUnit(unit: string) {
@@ -169,16 +165,7 @@ function fromRow(row: FoodRow, source: ResolvedItem["source"] = "db"): ResolvedI
   };
 }
 
-async function searchFoods(item: SplitItem) {
-  const rows = await sql`
-    select *, similarity(lower(name), lower(${item.name})) as score
-    from food_items
-    where similarity(lower(name), lower(${item.name})) >= 0.45
-    order by score desc, id
-    limit 5
-  ` as (FoodRow & { score: number })[];
-
-  const strong = rows.filter(({ score }) => score >= 0.75);
+function matchByBrand(item: SplitItem, strong: FoodRow[]): ResolvedItem | null {
   const normalizeBrand = (brand: string | null) => brand?.trim().toLowerCase() ?? null;
   const explicitBrand = normalizeBrand(item.brand);
   if (explicitBrand !== null) {
@@ -201,19 +188,33 @@ async function searchFoods(item: SplitItem) {
     if (generic) return fromRow(generic);
   }
 
-  const vector = await foodEmbedding(item.name, item.brand);
-  if (!vector) return null;
-  const nearest = await sql`
-    select *, embedding <=> ${vector}::vector as distance
+  return null;
+}
+
+async function nearestFoods(item: SplitItem) {
+  const vector = await foodQueryEmbedding(item.name, item.brand);
+  if (!vector) return [];
+  const rows = await sql`
+    select id, name, brand, unit, grams_per_unit, kcal, carbs, protein, fat, sodium, source, source_url,
+           embedding <=> ${vector}::vector as distance
     from food_items
     where embedding is not null
     order by distance
     limit 3
   ` as (FoodRow & { distance: number })[];
-  const match = nearest.find(({ brand, distance }) =>
-    1 - distance >= 0.85 && (explicitBrand === null || normalizeBrand(brand) === explicitBrand),
-  );
-  return match ? fromRow(match) : null;
+  return rows.map(({ distance, ...row }) => ({ ...row, score: 1 - distance }));
+}
+
+async function searchFoods(item: SplitItem) {
+  const rows = await sql`
+    select *, similarity(lower(name), lower(${item.name})) as score
+    from food_items
+    where similarity(lower(name), lower(${item.name})) >= 0.45
+    order by score desc, id
+    limit 5
+  ` as (FoodRow & { score: number })[];
+
+  return matchByBrand(item, rows.filter(({ score }) => score >= 0.75));
 }
 
 async function resolve({ parsed, foods }: typeof State.State, config: LangGraphRunnableConfig) {
@@ -318,23 +319,29 @@ async function askBrand(state: typeof State.State, config: LangGraphRunnableConf
   };
 }
 
-async function lookupItem(item: SplitItem): Promise<ResolvedItem> {
+async function lookupItem(item: SplitItem, references: FoodReference[]): Promise<ResolvedItem> {
+  const usedReferences = (names: string[]) =>
+    [...new Set(names)].filter((name) => references.some((reference) => reference.name === name));
   let lookup: Awaited<ReturnType<typeof lookupFoodOnWeb>>;
   try {
-    lookup = await lookupFoodOnWeb(item.name, item.brand);
+    lookup = await lookupFoodOnWeb(item.name, item.brand, references);
   } catch {
-    const { output } = await generateText({
+    const { output: { referenceNames, ...estimate } } = await generateText({
       model: MODEL,
       output: Output.object({ schema: EstimateSchema }),
-      prompt: `한국에서 먹는 "${displayName(item)}"의 일반적인 1회 제공량 단위와 중량(g), 100g당 영양성분을 추정하라.`,
+      prompt: `한국에서 먹는 "${displayName(item)}"의 일반적인 1회 제공량 단위와 중량(g), 100g당 영양성분을 추정하라.\n\n${referencePrompt(references)}`,
     });
-    return { ...output, unit: normalizeUnit(output.unit), name: item.name, brand: item.brand, source: "ai" };
+    return {
+      ...estimate, unit: normalizeUnit(estimate.unit), name: item.name, brand: item.brand,
+      source: "ai", references: usedReferences(referenceNames),
+    };
   }
 
   const { name, gramsPerUnit, per100g, sourceUrl, isEstimate } = lookup;
   const brand = item.brand === null ? null : lookup.brand;
   const unit = normalizeUnit(lookup.unit);
   const source = sourceUrl ? "web" : "ai";
+  const referencesUsed = source === "ai" && !lookup.found ? usedReferences(lookup.referenceNames) : undefined;
   const vector = await foodEmbedding(name, brand);
   try {
     const inserted = await sql`
@@ -346,7 +353,7 @@ async function lookupItem(item: SplitItem): Promise<ResolvedItem> {
       on conflict (lower(name), coalesce(lower(brand), '')) do nothing
       returning *
     ` as FoodRow[];
-    if (inserted[0]) return fromRow(inserted[0], inserted[0].source);
+    if (inserted[0]) return { ...fromRow(inserted[0], inserted[0].source), references: referencesUsed };
 
     const existing = await sql`
       select * from food_items
@@ -357,13 +364,21 @@ async function lookupItem(item: SplitItem): Promise<ResolvedItem> {
   } catch {
     console.warn("Food lookup cache write failed");
   }
-  return { name, brand, unit, gramsPerUnit, per100g, source, sourceUrl: sourceUrl ?? undefined };
+  return { name, brand, unit, gramsPerUnit, per100g, source, sourceUrl: sourceUrl ?? undefined, references: referencesUsed };
 }
 
 async function lookupOne({ index, item }: { index: number; item: SplitItem }, config: LangGraphRunnableConfig) {
   const { name } = item;
   writeProgress(config, { step: "webLookup", label: `'${name}' 웹에서 찾는 중`, item: name });
-  const food = await lookupItem(item);
+  const nearest = await nearestFoods(item);
+  const references = nearest.filter(({ score }) => score >= REFERENCE_MIN).map((row) => ({
+    ...fromRow(row), name: displayName(row), score: row.score,
+  }));
+  const label = references.length
+    ? `'${name}' 비슷한 음식: ${references.map((ref) => `${ref.name} ${ref.score.toFixed(2)}`).join(", ")}`
+    : `'${name}' 비슷한 음식 없음`;
+  writeProgress(config, { step: "webLookup", label, item: name });
+  const food = await lookupItem(item, references);
   writeProgress(config, { step: "webLookupDone", label: `'${name}' 찾음`, item: name });
   return { lookups: { [index]: food } };
 }
@@ -435,6 +450,7 @@ function assemble({ parsed, resolved, quantities }: typeof State.State, config: 
       per100g: food.per100g,
       source: food.source,
       sourceUrl: food.sourceUrl,
+      references: food.references,
       candidates: food.candidates,
     };
   });
