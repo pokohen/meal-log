@@ -14,7 +14,7 @@ export type MealItem = {
   per100g: Nutrients;
   source: "dict" | "db" | "web" | "ai";
   sourceUrl?: string;
-  references?: string[];
+  references?: { name: string; score: number }[];
   candidates?: { id: number; name: string; brand: string | null }[];
 };
 

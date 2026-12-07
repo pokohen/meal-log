@@ -34,7 +34,7 @@ function SourceBadge({ source, sourceUrl, references }: MealItem) {
   ) : (
     <>
       {badge}
-      {source === "ai" && !!references?.length && <ReferenceNames>참고: {references.join(", ")}</ReferenceNames>}
+      {source === "ai" && !!references?.length && <ReferenceNames>참고: {references.map((ref) => typeof ref === "string" ? ref : `${ref.name} ${ref.score.toFixed(2)}`).join(", ")}</ReferenceNames>}
     </>
   );
 }

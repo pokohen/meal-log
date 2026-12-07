@@ -34,3 +34,11 @@ export function foodEmbedding(name: string, brand: string | null): Promise<strin
 export function foodQueryEmbedding(name: string, brand: string | null): Promise<string | null> {
   return embedFoodText(`${QUERY_INSTRUCTION}${foodEmbeddingText(name, brand)}`);
 }
+
+export async function guideQueryEmbedding(question: string): Promise<string> {
+  const { embedding } = await embed({
+    model: EMBEDDING_MODEL,
+    value: `Instruct: Given a question about diet and nutrition, retrieve guideline passages that answer it\nQuery: ${question}`,
+  });
+  return JSON.stringify(toVector(embedding));
+}

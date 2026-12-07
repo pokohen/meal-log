@@ -82,7 +82,8 @@ assert.deepEqual(result.items.map(({ name, grams, source }) => [name, grams, sou
   ["테스트 만두", 60, "ai"],
 ]);
 assert.deepEqual(result.items.slice(1).map(({ references }) => references), [
-  ["테스트 찐만두"], ["테스트 찐만두"],
+  [{ name: "테스트 찐만두", score: 1 - referenceRow.distance }],
+  [{ name: "테스트 찐만두", score: 1 - referenceRow.distance }],
 ]);
 assert.deepEqual(events.filter(({ step, label }) => step === "webLookup" && label.includes("비슷한 음식")).map(({ label }) => label), [
   "'만두' 비슷한 음식: 테스트 찐만두 0.91, 군만두 0.46",

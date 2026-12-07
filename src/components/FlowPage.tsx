@@ -10,6 +10,7 @@ const storage = [
   ["food_items", "Claude 웹 조회 결과를 구조화한 뒤", "음식명, 브랜드, 제공량, 100g당 영양성분, 출처 URL(있는 경우), 추정 여부"],
   ["meals", "확인 화면에서 ‘기록하기’를 누를 때", "날짜, 식사 구분, 원문, 음식 항목, 영양 합계"],
   ["exercise_recs", "해당 열량 구간과 목표에 추천이 없을 때", "섭취 열량 구간, 하루 목표, 추천 운동과 영상"],
+  ["guide_chunks", "식생활지침을 적재할 때", "문서 ID, 청크 번호, 본문 위치, 청크 텍스트, 임베딩"],
   ["checkpoints (checkpoint_* 포함)", "그래프 실행 중 및 브랜드·수량 질문으로 대기할 때", "요청을 이어서 실행할 수 있도록 스레드별 그래프 상태 저장"],
 ];
 
@@ -94,6 +95,16 @@ export function FlowPage() {
           </Card>
 
           <Card>
+            <h2>식생활지침 질문 (문서 RAG)</h2>
+            <p>문서 → 400자 청크, 80자 겹침 → Qwen3 임베딩 → <code>guide_chunks</code></p>
+            <Legend>
+              <li>질문에 검색 지시문을 붙여 임베딩하고 코사인 유사도 상위 3개 청크를 찾아요.</li>
+              <li>최고 유사도가 기준 0.45 미만이면 답변을 생성하지 않아요. (실측: 관련 질문 0.53~0.75, 관련 없는 질문 0.26~0.37)</li>
+              <li>Claude Haiku가 청크와 오늘 섭취 합계로 답하고 근거를 [n]으로 인용해요.</li>
+            </Legend>
+          </Card>
+
+          <Card>
             <h2 id="service-title">서비스 흐름도</h2>
             <DiagramView titleId="service-title">
               <ServiceDiagram />
@@ -103,6 +114,10 @@ export function FlowPage() {
               <strong>운동 추천</strong> · <code>POST /api/exercise</code>에서 선택한 날의 열량을 합산해요.
               같은 열량 구간과 목표로 저장한 추천이 없으면 Claude 웹 검색으로 운동과 영상을 찾고
               <code>exercise_recs</code>에 저장해요.
+            </Note>
+            <Note>
+              <strong>식생활지침 질문</strong> · <code>POST /api/ask</code>에서 선택한 날의 영양 합계를 계산하고
+              지침 청크를 검색해 답변, 유사도, 출처를 반환해요.
             </Note>
           </Card>
 

@@ -37,7 +37,7 @@ type ResolvedItem = Omit<z.infer<typeof EstimateSchema>, "referenceNames"> & {
   brand: string | null;
   source: MealItem["source"];
   sourceUrl?: string;
-  references?: string[];
+  references?: MealItem["references"];
   candidates?: MealItem["candidates"];
 };
 
@@ -320,8 +320,10 @@ async function askBrand(state: typeof State.State, config: LangGraphRunnableConf
 }
 
 async function lookupItem(item: SplitItem, references: FoodReference[]): Promise<ResolvedItem> {
-  const usedReferences = (names: string[]) =>
-    [...new Set(names)].filter((name) => references.some((reference) => reference.name === name));
+  const usedReferences = (names: string[]) => [...new Set(names)].flatMap((name) => {
+    const reference = references.find((candidate) => candidate.name === name);
+    return reference ? [{ name, score: reference.score }] : [];
+  });
   let lookup: Awaited<ReturnType<typeof lookupFoodOnWeb>>;
   try {
     lookup = await lookupFoodOnWeb(item.name, item.brand, references);

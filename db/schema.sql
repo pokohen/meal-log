@@ -73,3 +73,17 @@ create table if not exists exercise_recs (
   created_at timestamptz default now(),
   unique (kcal_bucket, goal)
 );
+
+-- 식생활지침 본문 청크와 검색 임베딩
+create table if not exists guide_chunks (
+  id serial primary key,
+  doc text not null,
+  chunk_index int not null,
+  start_char int not null,
+  end_char int not null,
+  content text not null,
+  embedding vector(1536),
+  unique (doc, chunk_index)
+);
+
+create index if not exists guide_chunks_embedding_idx on guide_chunks using hnsw (embedding vector_cosine_ops);

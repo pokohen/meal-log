@@ -10,6 +10,7 @@ import { CalendarSheet } from "./CalendarSheet";
 import { CalendarView } from "./CalendarView";
 import { ConfirmSheet } from "./ConfirmSheet";
 import { MealList } from "./MealList";
+import { AskCard } from "./AskCard";
 import { ExerciseCard } from "./ExerciseCard";
 import { WeekSummary } from "./WeekSummary";
 import { SummaryCard } from "./SummaryCard";
@@ -354,6 +355,7 @@ export function Home() {
             date={date}
             kcal={mealResult?.revision === dayRevision ? total.kcal : 0}
           />
+          <AskCard key={`${date}:${dayRevision}`} date={date} />
           <MealList meals={meals} onDelete={deleteMeal} />
           <AppFooter showFlowLink />
         </Content>
